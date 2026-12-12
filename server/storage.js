@@ -87,7 +87,7 @@ class SqliteStore {
       CREATE TABLE IF NOT EXISTS app_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
 
-    // Seed once, atomically. An intentionally emptied demo stays empty on restart.
+    // Seed once, atomically. An intentionally emptied catalog stays empty on restart.
     this.db.exec('BEGIN IMMEDIATE')
     try {
       const initialized = this.db.prepare('SELECT value FROM app_metadata WHERE key = ?').get('initialized')

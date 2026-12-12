@@ -701,7 +701,7 @@ export default function App() {
       )}
 
       <header className="topbar no-print">
-        <button className="brand" type="button" onClick={() => navigate('home')} aria-label="Find My Thing — главная"><span className="brand-mark"><Package size={24} /></span><span>Find My Thing<small>Учебный проект · демо-данные</small></span></button>
+        <button className="brand" type="button" onClick={() => navigate('home')} aria-label="Find My Thing — главная"><span className="brand-mark"><Package size={24} /></span><span>Find My Thing</span></button>
         <div className="top-actions">
           <IconButton label="Сканировать QR" onClick={() => setScannerOpen(true)}>
             <Camera size={21} />
@@ -865,7 +865,7 @@ export default function App() {
         </section>
       )}
       </main>
-      <footer className="app-footer no-print"><span>Find My Thing</span><span>Демо-данные общие. Изменения видны всем посетителям.</span></footer>
+      <footer className="app-footer no-print"><span>Find My Thing</span><span>Изменения видны всем посетителям.</span></footer>
     </div>
   )
 }

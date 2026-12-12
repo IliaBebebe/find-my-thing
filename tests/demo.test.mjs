@@ -25,7 +25,7 @@ test('demo inventory is isolated, seeded once and capped without replacing exist
     assert.equal(boxes.length, 4)
     assert.equal(boxes.flatMap((box) => box.items).length, 8)
     assert.equal(await store.get(999), null, 'demo startup must ignore legacy data')
-    assert.equal((await store.list('Кабинет информатики')).length, 1)
+    assert.equal((await store.list('Рабочее место')).length, 1)
     const pageSize = store.db.prepare('PRAGMA page_size').get().page_size
     const maxPages = store.db.prepare('PRAGMA max_page_count').get().max_page_count
     assert.ok(pageSize * maxPages <= 64 * 1024 * 1024)

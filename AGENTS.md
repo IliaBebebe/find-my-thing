@@ -1,12 +1,12 @@
 # Find My Thing Agent Notes
 
-This is the public school demo of Smart Storage. Source belongs in C:\Users\user\Desktop\REX_PROJECTS\find-my-thing. Nginx, systemd and service inventory belong in C:\Users\user\Desktop\SERVER.
+Find My Thing is a public inventory service. Source belongs in C:\Users\user\Desktop\REX_PROJECTS\find-my-thing. Nginx, systemd and service inventory belong in C:\Users\user\Desktop\SERVER.
 
 ## Data boundary
 
-- The demo uses its own SQLite database at /var/lib/find-my-thing/find-my-thing.sqlite. Preserve data made by demo visitors during deploys.
+- Find My Thing uses its own SQLite database at /var/lib/find-my-thing/find-my-thing.sqlite. Preserve visitor data during deploys.
 - Keep personal Smart Storage data, environment files, credentials, backups and uploaded photos out of this project and its server runtime.
-- Demo fixtures must be fictional and created through the application's initialization code. For a database migration, make and verify a timestamped, online-consistent backup before applying it.
+- Initial inventory must be fictional and created through the application's initialization code. For a database migration, make and verify a timestamped, online-consistent backup before applying it.
 
 ## Deployment
 

@@ -23,7 +23,6 @@ a { color: var(--blue); }
 .topbar, .tabs, .pwa-controls, #workspace, .app-footer, .toast { max-width: 1180px; margin-left: auto; margin-right: auto; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 32px; }
 .brand { background: transparent; border: 0; padding: 0; display: flex; align-items: center; gap: 12px; text-align: left; color: var(--ink); font-size: 20px; line-height: 28px; font-weight: 700; letter-spacing: -.03em; }
-.brand small { display: block; font-size: 12px; line-height: 16px; color: var(--muted); font-weight: 400; letter-spacing: 0; margin-top: 2px; }
 .brand-mark { width: 48px; height: 48px; background: var(--blue); color: white; display: grid; place-items: center; border-radius: 12px; }
 .top-actions, .actions, .panel-title, .print-toolbar { display: flex; align-items: center; gap: 12px; }
 .tabs { display: flex; align-items: center; gap: 8px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 16px; margin-bottom: 32px; width: fit-content; }
@@ -171,7 +170,6 @@ textarea { resize: vertical; }
   .topbar { margin-bottom: 24px; }
   .brand { font-size: 16px; line-height: 24px; gap: 8px; }
   .brand-mark { height: 40px; width: 40px; border-radius: 8px; }
-  .brand small { font-size: 12px; line-height: 16px; }
   .new-box-button { min-height: 40px; padding: 8px; }
   .new-box-button span { display: none; }
   .top-actions { gap: 8px; }

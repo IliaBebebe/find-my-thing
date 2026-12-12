@@ -3,7 +3,7 @@
   "short_name": "Find My Thing",
   "id": "/",
   "lang": "ru",
-  "description": "Учебный веб-сервис для описи вещей в ящиках с QR-кодами",
+  "description": "Опись вещей в ящиках, поиск по каталогу и быстрый доступ по QR-коду.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
