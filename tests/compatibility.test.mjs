@@ -18,7 +18,7 @@ test('existing SQLite data, old API clients, photos, search and safe conflicts',
   const directory = await mkdtemp(path.join(tmpdir(), 'find-my-thing-test-'))
   const database = new DatabaseSync(path.join(directory, 'find-my-thing.sqlite'))
   database.exec('CREATE TABLE boxes (box_id INTEGER PRIMARY KEY, items_json TEXT NOT NULL, last_updated TEXT NOT NULL)')
-  const items = [{ title: 'Сапоги', category: 'Обувь', owner: 'Лиля', size: '39', details: 'Чёрные', photo: 'data:image/jpeg;base64,/9j/2Q==' }]
+  const items = [{ title: 'Сапоги', category: 'Обувь', owner: 'Учебный склад', size: '39', details: 'Чёрные', photo: 'data:image/jpeg;base64,/9j/2Q==' }]
   database.prepare('INSERT INTO boxes VALUES (?, ?, ?)').run(25, JSON.stringify(items), '2020-01-01T00:00:00.000Z')
   database.close()
   const socket = createServer().listen(0, '127.0.0.1')
@@ -47,7 +47,7 @@ test('existing SQLite data, old API clients, photos, search and safe conflicts',
     assert.deepEqual(original.body.box.items, items)
     assert.equal(original.body.box.last_updated, '2020-01-01T00:00:00.000Z')
     assert.equal((await json('/api/boxes')).body.boxes.length, 1, 'startup must not replace real inventory with seeds')
-    for (const term of ['Сапоги', 'Обувь', 'Лиля', '39', 'Чёрные']) assert.equal((await json('/api/boxes?q=' + encodeURIComponent(term))).body.boxes.length, 1)
+    for (const term of ['Сапоги', 'Обувь', 'Учебный склад', '39', 'Чёрные']) assert.equal((await json('/api/boxes?q=' + encodeURIComponent(term))).body.boxes.length, 1)
     const put = (box, headers = {}) => json('/api/boxes/25', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(box) })
     assert.equal((await put({ items }, { 'If-None-Match': '*' })).status, 409)
     assert.equal((await put({ items }, { 'If-Match': 'outdated' })).status, 409)
