@@ -7,11 +7,21 @@ import { DatabaseSync } from 'node:sqlite'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
-import { parseBoxId } from '../src/box-links.js'
+import { parseBoxId, parseInventoryQr, parseLocationId } from '../src/box-links.js'
 
 test('printed and legacy QR payloads resolve to the same stable box ID', () => {
   for (const payload of ['25', '/box/25', '/box/025/', 'https://mystorage.rexcorp.dynv6.net/box/25', 'https://mystorage.rexcorp.space/box/25?from=qr', 'https://old.example/#/box/25', '/?box_id=25']) assert.equal(parseBoxId(payload), 25)
   for (const payload of ['0', '-1', 'javascript:alert(25)', '/box/2/extra', '/box/1.5', '9007199254740992', 'hello']) assert.equal(parseBoxId(payload), null)
+})
+
+test('scanner distinguishes locations, boxes, numeric labels and external links', () => {
+  const origin = 'https://find-my-thing.rexcorp.space'
+  assert.equal(parseLocationId('/loc/24'), 24)
+  assert.deepEqual(parseInventoryQr('/loc/24', origin), { type: 'location', number: 24 })
+  assert.deepEqual(parseInventoryQr('№ 24', origin), { type: 'number', number: 24 })
+  assert.deepEqual(parseInventoryQr('https://mystorage.rexcorp.space/box/2', origin), { type: 'box', number: 2 })
+  assert.equal(parseInventoryQr('https://other.example/box/2', origin), null)
+  assert.equal(parseInventoryQr('/loc/0', origin), null)
 })
 
 test('existing SQLite data, old API clients, photos, search and safe conflicts', async () => {
@@ -44,7 +54,10 @@ test('existing SQLite data, old API clients, photos, search and safe conflicts',
     assert.ok(ready, logs)
     const original = await json('/api/boxes/25')
     assert.equal(original.status, 200, logs)
-    assert.deepEqual(original.body.box.items, items)
+    const [tracked] = original.body.box.items
+    assert.deepEqual(Object.fromEntries(Object.keys(items[0]).map((key) => [key, tracked[key]])), items[0])
+    assert.ok(tracked.id)
+    assert.ok(tracked.number > 25)
     assert.equal(original.body.box.last_updated, '2020-01-01T00:00:00.000Z')
     assert.equal((await json('/api/boxes')).body.boxes.length, 1, 'startup must not replace real inventory with seeds')
     for (const term of ['Сапоги', 'Обувь', 'Склад', '39', 'Чёрные']) assert.equal((await json('/api/boxes?q=' + encodeURIComponent(term))).body.boxes.length, 1)
@@ -54,11 +67,16 @@ test('existing SQLite data, old API clients, photos, search and safe conflicts',
     const saved = await put({ items }) // Original clients send no version headers.
     assert.equal(saved.status, 200)
     assert.equal(saved.body.box.items[0].photo, items[0].photo)
+    assert.equal(saved.body.box.items[0].id, tracked.id)
+    assert.equal(saved.body.box.items[0].number, tracked.number)
+    const ambiguous = await put({ items: [{ ...items[0], title: 'Другая запись' }] })
+    assert.equal(ambiguous.status, 409)
+    assert.equal(ambiguous.body.code, 'client_update_required')
     assert.equal((await json('/api/ai/status')).body.enabled, false)
     assert.equal((await json('/api/unknown')).status, 404)
     assert.equal((await fetch(base + '/box/25')).status, 200)
     assert.equal((await fetch(base + '/assets/does-not-exist.js')).status, 404)
-    assert.equal((await json('/api/boxes/25', { method: 'DELETE' })).status, 204)
+    assert.equal((await json('/api/boxes/25', { method: 'DELETE', headers: { 'If-Match': String(saved.body.box.version) } })).status, 204)
   } finally {
     if (server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit }
     await rm(directory, { recursive: true, force: true })

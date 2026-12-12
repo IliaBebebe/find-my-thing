@@ -3,6 +3,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { MongoClient } from 'mongodb'
 import { demoBoxes } from './demo-boxes.js'
+import { RoomMapStore } from './room-map-store.js'
 
 function normalizeBox(input) {
   const boxId = Number(input.box_id)
@@ -111,7 +112,19 @@ class SqliteStore {
     }
   }
 
+  hasOriginalDemoCatalog() {
+    const rows = this.db.prepare('SELECT box_id, items_json FROM boxes ORDER BY box_id').all()
+    return rows.length === demoBoxes.length && rows.every((row, index) => {
+      const expected = normalizeBox(demoBoxes[index])
+      return row.box_id === expected.box_id && JSON.stringify(JSON.parse(row.items_json)) === JSON.stringify(expected.items)
+    })
+  }
+
   async list(query = '') {
+    if (this.map) {
+      const boxes = this.map.boxes().map((box) => this.map.getBox(box.number))
+      return (query ? boxes.filter((box) => matchesQuery(box, query)) : boxes).map(summarizeBox)
+    }
     const rows = this.db.prepare('SELECT box_id, items_json, last_updated FROM boxes ORDER BY box_id ASC').all()
     const boxes = rows.map((row) => this.rowToBox(row))
     const filtered = query ? boxes.filter((box) => matchesQuery(box, query)) : boxes
@@ -119,11 +132,13 @@ class SqliteStore {
   }
 
   async get(boxId) {
+    if (this.map) return this.map.getBox(boxId)
     const row = this.db.prepare('SELECT box_id, items_json, last_updated FROM boxes WHERE box_id = ?').get(Number(boxId))
     return row ? this.rowToBox(row) : null
   }
 
-  async save(input) {
+  async save(input, options) {
+    if (this.map) return this.map.saveBox(input, options)
     const box = normalizeBox(input)
     this.db.prepare(`
       INSERT INTO boxes (box_id, items_json, last_updated)
@@ -135,7 +150,8 @@ class SqliteStore {
     return box
   }
 
-  async remove(boxId) {
+  async remove(boxId, version) {
+    if (this.map) return this.map.removeBox(boxId, version)
     const result = this.db.prepare('DELETE FROM boxes WHERE box_id = ?').run(Number(boxId))
     return result.changes > 0
   }
@@ -222,12 +238,16 @@ export async function createStore() {
   const dataDir = path.resolve(process.env.DATA_DIR || 'data')
   await mkdir(dataDir, { recursive: true })
   const seedBoxes = demoMode ? demoBoxes : await readLegacyBoxes(path.join(dataDir, 'dev-boxes.json'))
-  const db = new DatabaseSync(path.join(dataDir, 'find-my-thing.sqlite'))
+  const filename = path.join(dataDir, 'find-my-thing.sqlite')
+  const db = new DatabaseSync(filename)
+  db.exec('PRAGMA busy_timeout = 5000')
   if (demoMode) {
     const pageSize = db.prepare('PRAGMA page_size').get().page_size
     db.exec(`PRAGMA max_page_count = ${Math.floor(64 * 1024 * 1024 / pageSize)}`)
   }
   const store = new SqliteStore(db)
   await store.initialize(seedBoxes)
+  store.map = new RoomMapStore(db, filename)
+  store.map.initialize({ seedDemoMap: demoMode && store.hasOriginalDemoCatalog() })
   return store
 }

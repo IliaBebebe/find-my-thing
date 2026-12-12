@@ -1,0 +1,67 @@
+.map-plan { min-width: 0; }
+.plan-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.plan-tools .secondary { min-height: 44px; font-size: 14px; }
+.plan-tools .selected, .plan-preset.selected { border-color: var(--blue); background: #eaf1f9; box-shadow: inset 0 0 0 1px var(--blue); }
+.plan-snap { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; margin-left: auto; }
+.plan-snap input { width: 18px; min-height: 18px; height: 18px; accent-color: var(--blue); }
+.plan-catalog { margin-bottom: 12px; border: 1px solid var(--line); background: white; border-radius: 8px; }
+.plan-catalog summary { cursor: pointer; min-height: 44px; padding: 12px; font-weight: 600; }
+.plan-catalog summary:focus-visible { outline: 3px solid #357dc2; outline-offset: 3px; }
+.plan-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; padding: 0 12px 12px; }
+.plan-preset { display: grid; gap: 5px; padding: 12px; border-radius: 6px; border: 1px solid var(--line); background: #fff; text-align: left; color: var(--ink); }
+.plan-preset svg { width: 100%; height: 65px; fill: #e5d6be; stroke: #6a7889; stroke-width: 2; }
+.plan-preset strong { font-size: 13px; }
+.plan-preset span { font-size: 12px; color: var(--muted); line-height: 18px; }
+.plan-canvas-wrap { position: relative; border: 1px solid #cbd6e2; border-radius: 12px; overflow: hidden; background: #f8fbff; }
+.plan-canvas { display: block; width: 100%; height: clamp(350px, 55vh, 650px); touch-action: pan-y; }
+.plan-canvas.is-editing { touch-action: none; }
+.plan-room { fill: #f8fbff; stroke: transparent; cursor: pointer; }
+.plan-room.active { fill: #e1edf9; }
+.plan-room.invalid { fill: #fff0ec; }
+.plan-room-name { fill: #61758c; font-size: 18px; text-anchor: middle; pointer-events: none; }
+.plan-wall { stroke: #75879c; stroke-linecap: square; cursor: pointer; }
+.plan-wall.active { stroke: #2768a4; }
+.plan-wall.invalid { stroke: #b94a32; }
+.is-editing .plan-wall { cursor: move; }
+.plan-opening { fill: none; stroke: #3182b0; stroke-width: 3; cursor: pointer; }
+.plan-opening.active { stroke: #173c70; stroke-width: 5; }
+.plan-opening.invalid { stroke: #b94a32; }
+.plan-furniture { stroke: #697887; stroke-width: 2; cursor: pointer; }
+.is-editing .plan-furniture { cursor: grab; }
+.plan-furniture.active > rect { stroke: #145e9e; stroke-width: 5; stroke-dasharray: 8 3; }
+.plan-furniture.invalid > rect { stroke: #b94a32; stroke-width: 4; }
+.plan-furniture text { font-size: 14px; fill: #182b3f; stroke: #fff; paint-order: stroke; stroke-width: 3; font-weight: 700; pointer-events: none; }
+.plan-facade { stroke: #3a4d61; stroke-width: 5; }
+.plan-front { fill: none; stroke: #3a4d61; stroke-width: 3; }
+.plan-place-marker { pointer-events: none; }
+.plan-place-marker rect { fill: #45b6ef44; stroke: #07599b; stroke-width: 4; stroke-dasharray: 6 3; }
+.plan-place-marker circle { fill: #fff; stroke: #07599b; stroke-width: 4; }
+.plan-place-marker text { font-size: 15px; }
+.plan-stairs { fill: #e2e8ef; stroke: #60778f; stroke-width: 2; cursor: pointer; }
+.plan-stairs.active { stroke: #145e9e; stroke-width: 4; }
+.plan-stairs text { fill: #233348; stroke: none; font-size: 14px; }
+.plan-vertex { fill: white; stroke: #175f9f; stroke-width: 3; cursor: move; }
+.plan-drawing { fill: #2768a422; stroke: #2768a4; stroke-width: 3; stroke-dasharray: 8 6; pointer-events: none; }
+.plan-cursor { stroke: #175f9f; stroke-width: 2; pointer-events: none; }
+.plan-zoom { position: absolute; bottom: 12px; right: 12px; display: flex; gap: 4px; }
+.plan-zoom .secondary { min-height: 40px; font-size: 13px; padding: 4px 12px; }
+.plan-instruction { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.plan-instruction p, .plan-message, .plan-empty { font-size: 14px; color: var(--muted); line-height: 22px; }
+.plan-instruction p { flex: 1 1 260px; margin: 12px 0; }
+.plan-message { color: #a13c2a; }
+.plan-placement-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 12px; }
+.plan-placement-fields label { display: grid; flex: 1 1 180px; gap: 6px; font-size: 13px; }
+.plan-placement-fields select { width: 100%; min-height: 48px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; color: var(--ink); background: white; font: inherit; font-size: 16px; }
+.plan-stored-box { fill: #e8c894; stroke: #765738; stroke-width: 2; cursor: pointer; }
+.plan-stored-box.active rect { fill: #d7edff; stroke: #07599b; stroke-width: 4; stroke-dasharray: 6 3; }
+.plan-stored-box text { fill: #233348; stroke: white; paint-order: stroke; stroke-width: 2; font-size: 12px; font-weight: 700; }
+.plan-inventory-marker { pointer-events: none; }
+.plan-inventory-marker path { fill: white; stroke: #07599b; stroke-width: 3; }
+.plan-inventory-marker text { fill: #07599b; font-size: 16px; font-weight: 700; }
+@media (max-width: 640px) {
+  .plan-canvas { height: 390px; }
+  .plan-snap { margin-left: 0; }
+  .plan-tools { gap: 6px; }
+  .plan-tools .secondary { padding: 5px 9px; }
+  .plan-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

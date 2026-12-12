@@ -22,7 +22,7 @@ test('demo inventory is isolated, seeded once and capped without replacing exist
 
     store = await createStore()
     const boxes = await store.list()
-    assert.equal(boxes.length, 4)
+    assert.equal(boxes.length, 5)
     assert.equal(boxes.flatMap((box) => box.items).length, 8)
     assert.equal(await store.get(999), null, 'demo startup must ignore legacy data')
     assert.equal((await store.list('Рабочее место')).length, 1)
@@ -30,11 +30,12 @@ test('demo inventory is isolated, seeded once and capped without replacing exist
     const maxPages = store.db.prepare('PRAGMA max_page_count').get().max_page_count
     assert.ok(pageSize * maxPages <= 64 * 1024 * 1024)
 
-    await store.save({ box_id: 1, items: [{ title: 'Изменённый пример' }] })
+    const first = await store.get(1)
+    await store.save({ ...first, items: first.items.map((item, index) => index ? item : { ...item, title: 'Изменённый пример' }) })
     store.db.close()
     store = await createStore()
     assert.equal((await store.get(1)).items[0].title, 'Изменённый пример')
-    for (const box of await store.list()) await store.remove(box.box_id)
+    for (const box of await store.list()) await store.remove(box.box_id, box.version)
     store.db.close()
     store = await createStore()
     assert.deepEqual(await store.list(), [], 'deleting all examples must survive a restart')

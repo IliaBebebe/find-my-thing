@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import jsQR from 'jsqr'
 import { QRCodeSVG } from 'qrcode.react'
-import { parseBoxId } from './box-links.js'
+import { parseBoxId, parseInventoryQr, parseLocationId } from './box-links.js'
+import { request, writeInventory } from './api.js'
+import { TYPES, addressText, inventoryTitle, isActive, statusText } from './inventory.js'
 import PwaControls from './PwaControls.jsx'
 import DescriptionAssistant from './DescriptionAssistant.jsx'
 import {
@@ -13,6 +15,7 @@ import {
   Image,
   ImageOff,
   List,
+  Map as MapIcon,
   Plus,
   Printer,
   QrCode,
@@ -26,6 +29,8 @@ import {
 } from 'lucide-react'
 
 const emptyItem = { title: '', category: '', owner: '', size: '', details: '', photo: '' }
+const RoomMap = lazy(() => import('./map/RoomMap.jsx'))
+const LabelTools = lazy(() => import('./map/LabelTools.jsx'))
 const emptyBox = { box_id: 1, items: [{ ...emptyItem }] }
 const defaultLabelSettings = {
   mode: 'grid',
@@ -82,25 +87,6 @@ function ItemPhoto({ item, boxId, variant = 'large' }) {
 
 function boxLink(boxId) {
   return `${window.location.origin}/box/${boxId}`
-}
-
-async function request(path, options) {
-  const response = await fetch(`/api${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...options,
-  })
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}))
-    const error = new Error(body.error || 'Ошибка запроса')
-    error.status = response.status
-    throw error
-  }
-
-  if (response.status === 204) return null
-  const data = await response.json()
-  if (response.headers.get('X-Storage-Offline')) data.offline = true
-  return data
 }
 
 async function fileToPhoto(file) {
@@ -168,9 +154,13 @@ function ScannerModal({ onClose, onScan }) {
   const closeRef = useRef(null)
 
   const handleDecoded = useCallback((decoded) => {
-    const id = parseBoxId(decoded)
-    if (!id) return false
-    scanHandler.current(id)
+    if (!decoded) return false
+    const link = parseInventoryQr(decoded, window.location.origin)
+    if (!link) {
+      setError('Этот QR не ведёт к записи Find My Thing.')
+      return false
+    }
+    scanHandler.current(link)
     return true
   }, [])
 
@@ -307,14 +297,14 @@ function ScannerModal({ onClose, onScan }) {
       <video ref={videoRef} className="scanner-video" playsInline muted autoPlay />
       <canvas ref={canvasRef} className="scanner-canvas" aria-hidden="true" />
       <div className="scan-frame" />
-      <p className="scanner-hint">Наведите камеру на QR ящика</p>
+      <p className="scanner-hint">Наведите камеру на наклейку Find My Thing</p>
       {!active && (
         <button className="scanner-start primary" type="button" onClick={startScanner} disabled={starting}>
           <Camera size={20} /> {starting ? 'Запуск камеры' : 'Включить камеру'}
         </button>
       )}
       {error && <div className="scan-error">{error}</div>}
-      <form className="scanner-manual" onSubmit={(event) => { event.preventDefault(); if (!handleDecoded(manualId)) setError('Введите целый номер ящика больше нуля.') }}><label htmlFor="manual-box">Или номер с наклейки</label><div><input id="manual-box" inputMode="numeric" placeholder="Номер ящика" value={manualId} onChange={(event) => setManualId(event.target.value)} /><button className="primary" type="submit">Открыть</button></div></form>
+      <form className="scanner-manual" onSubmit={(event) => { event.preventDefault(); if (!handleDecoded(manualId)) setError('Введите номер с наклейки.') }}><label htmlFor="manual-box">Или номер с наклейки</label><div><input id="manual-box" inputMode="numeric" placeholder="Номер" value={manualId} onChange={(event) => setManualId(event.target.value)} /><button className="primary" type="submit">Открыть</button></div></form>
       <button className="icon-button" aria-label="Закрыть сканер" onClick={onClose} ref={closeRef}>
         <X size={22} />
       </button>
@@ -322,7 +312,7 @@ function ScannerModal({ onClose, onScan }) {
   )
 }
 
-function BoxViewer({ box, missing, onEdit, offline }) {
+function BoxViewer({ box, missing, missingStatus, onEdit, offline, onMap }) {
   return (
     <section className="panel viewer-panel">
       <div className="panel-title">
@@ -332,14 +322,14 @@ function BoxViewer({ box, missing, onEdit, offline }) {
 
       {missing ? (
         <div className="empty-state">
-          <strong>Ящик пока не создан</strong>
-          <p>QR-код распознан, но записи с таким номером еще нет.</p>
+          <strong>{statusText[missingStatus] || 'Ящик пока не создан'}</strong>
+          {missingStatus !== 'archived' && <p>Используйте номер с наклейки, чтобы создать ящик.</p>}
         </div>
       ) : (
         <div className="view-list">
           {box.items.length ? box.items.map((item, index) => (
-            <article className="view-item" key={index}>
-              <strong>{item.title || 'Без названия'}</strong>
+            <article className="view-item" key={item.id || index}>
+              <strong>{inventoryTitle({ ...item, type: 'item', name: item.title || 'Без названия' })}</strong>
               <dl>
                 <div><dt>Категория</dt><dd>{item.category || '-'}</dd></div>
                 <div><dt>Владелец</dt><dd>{item.owner || '-'}</dd></div>
@@ -347,14 +337,18 @@ function BoxViewer({ box, missing, onEdit, offline }) {
                 <div><dt>Описание</dt><dd>{item.details || '-'}</dd></div>
               </dl>
               {item.photo && <ItemPhoto item={item} boxId={box.box_id} variant="view" />}
+              {onMap && item.number && <button className="text-button" type="button" onClick={() => onMap(item.number)}>Показать на карте <ArrowUpRight size={16} /></button>}
             </article>
           )) : <p className="muted">В ящике нет предметов.</p>}
         </div>
       )}
 
-      <button className="primary" type="button" onClick={onEdit} disabled={offline}>
-        <Edit3 size={18} /> Редактировать
-      </button>
+      <div className="actions">
+        {missingStatus !== 'archived' && <button className="primary" type="button" onClick={onEdit} disabled={offline}>
+          <Edit3 size={18} /> {missing ? 'Создать ящик' : 'Редактировать'}
+        </button>}
+        {!missing && onMap && <button className="secondary" type="button" onClick={() => onMap(box.box_id)}>Показать на карте</button>}
+      </div>
     </section>
   )
 }
@@ -396,15 +390,16 @@ function BoxEditor({ box, onChange, onSave, onDelete, onCancel, saving, missing,
         <input
           inputMode="numeric"
           type="number" min="1" step="1" readOnly={!missing}
-          value={box.box_id}
-          onChange={(event) => onChange({ ...box, box_id: Number(event.target.value || 0) })}
+          value={box.box_id || ''}
+          placeholder="Автоматически"
+          onChange={(event) => onChange({ ...box, box_id: event.target.value ? Number(event.target.value) : null })}
         />
       </label>
 
       <div className="items-list">
         {box.items.map((item, index) => (
           <div className="item-row" key={item._key}>
-            <div className="item-heading"><strong>Предмет {index + 1}</strong><IconButton label="Удалить предмет" onClick={() => onChange({ ...box, items: box.items.filter((_, itemIndex) => itemIndex !== index) })}><Trash2 size={18} /></IconButton></div>
+            <div className="item-heading"><strong>{item.number ? `Предмет №${item.number}` : `Предмет ${index + 1}`}</strong><IconButton label="Удалить предмет" onClick={() => onChange({ ...box, items: box.items.filter((_, itemIndex) => itemIndex !== index) })}><Trash2 size={18} /></IconButton></div>
             <label className="field item-name"><span>Название</span><input placeholder="Например, зимние сапоги" value={item.title} onChange={(event) => setItem(index, 'title', event.target.value)} /></label>
             <label className="field"><span>Категория</span><input placeholder="Обувь, одежда, техника…" value={item.category} onChange={(event) => setItem(index, 'category', event.target.value)} /></label>
             <label className="field"><span>Владелец</span><input placeholder="Чья это вещь" value={item.owner} onChange={(event) => setItem(index, 'owner', event.target.value)} /></label>
@@ -463,19 +458,28 @@ function BoxEditor({ box, onChange, onSave, onDelete, onCancel, saving, missing,
   )
 }
 
-function PrintableLabels({ from, to, settings }) {
-  const ids = []
-  for (let id = Number(from); id <= Number(to); id += 1) {
-    if (id > 0) ids.push(id)
-  }
+function PrintableLabels({ from, to, settings, labels, includeAddress }) {
+  const start = Number(from), end = Number(to)
+  const validRange = Number.isSafeInteger(start) && Number.isSafeInteger(end) && start > 0 && end >= start && end - start < 200
+  const entries = labels ?? (validRange ? Array.from({ length: end - start + 1 }, (_, index) => ({
+    number: start + index, type: 'box', uri: `/box/${start + index}`,
+  })) : [])
+  const sticker = (entry, compact = false) => entry.type === 'box'
+    ? <QrLabel boxId={entry.number} compact={compact} />
+    : <div className={compact ? 'sticker-qr' : 'qr-label'}><QRCodeSVG value={new URL(entry.uri, window.location.origin).href} size={132} level="M" marginSize={4} title={inventoryTitle(entry)} /></div>
+  const caption = (entry) => <>
+    <strong>{entry.type === 'box' ? `Ящик ${entry.number}` : `№${entry.number} ${TYPES[entry.type] || entry.type}`}</strong>
+    {entry.type === 'item' && entry.name && <span className="sticker-description">{entry.name}</span>}
+    {includeAddress && entry.address?.length > 0 && <span className="sticker-description">{addressText(entry.address)}</span>}
+  </>
 
   if (settings.mode === 'mini') {
     return (
       <div className="mini-label-pages">
-        {ids.map((id) => (
-          <div className="mini-label-page" key={id}>
-            <QrLabel boxId={id} />
-            <strong>Ящик {id}</strong>
+        {entries.map((entry) => (
+          <div className="mini-label-page" key={entry.number}>
+            {sticker(entry)}
+            {caption(entry)}
           </div>
         ))}
       </div>
@@ -487,8 +491,8 @@ function PrintableLabels({ from, to, settings }) {
   const labelsPerPage = columns * rows
   const pages = []
 
-  for (let index = 0; index < ids.length; index += labelsPerPage) {
-    pages.push(ids.slice(index, index + labelsPerPage))
+  for (let index = 0; index < entries.length; index += labelsPerPage) {
+    pages.push(entries.slice(index, index + labelsPerPage))
   }
 
   const style = {
@@ -504,10 +508,10 @@ function PrintableLabels({ from, to, settings }) {
     <div className="label-pages" style={style}>
       {pages.map((pageIds, pageIndex) => (
         <div className="label-page" key={pageIndex}>
-          {pageIds.map((id) => (
-            <div className="sticker" key={id}>
-              <QrLabel boxId={id} compact />
-              <strong>Ящик {id}</strong>
+          {pageIds.map((entry) => (
+            <div className="sticker" key={entry.number}>
+              {sticker(entry, true)}
+              {caption(entry)}
             </div>
           ))}
         </div>
@@ -525,7 +529,10 @@ export default function App() {
   const [boxMissing, setBoxMissing] = useState(false)
   const [scannerOpen, setScannerOpen] = useState(false)
   const [labelRange, setLabelRange] = useState({ from: 1, to: 12 })
+  const [labelSelection, setLabelSelection] = useState(null)
   const [labelSettings, setLabelSettings] = useState(defaultLabelSettings)
+  const [labelEntries, setLabelEntries] = useState([])
+  const [includeAddress, setIncludeAddress] = useState(false)
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -534,8 +541,15 @@ export default function App() {
   const [offline, setOffline] = useState(!navigator.onLine)
   const [aiEnabled, setAiEnabled] = useState(false)
   const [original, setOriginal] = useState(JSON.stringify(emptyBox))
+  const [mapDirty, setMapDirty] = useState(false)
+  const [mapJump, setMapJump] = useState(null)
+  const [mapInstance, setMapInstance] = useState(0)
+  const [mapSupported, setMapSupported] = useState(true)
+  const [inventoryResults, setInventoryResults] = useState(null)
+  const [missingStatus, setMissingStatus] = useState('')
   const openSequence = useRef(0)
-  const dirty = boxMode === 'edit' && JSON.stringify(currentBox) !== original
+  const boxSaveAttempt = useRef(null)
+  const dirty = (boxMode === 'edit' && JSON.stringify(currentBox) !== original) || mapDirty
 
   const filtered = useMemo(() => {
     const term = query.trim().toLocaleLowerCase('ru-RU')
@@ -555,10 +569,13 @@ export default function App() {
     if (history && dirty && !window.confirm('Есть несохранённые изменения. Выйти без сохранения?')) return
     if (!Number.isSafeInteger(Number(boxId)) || Number(boxId) < 1) return
     const sequence = ++openSequence.current
+    boxSaveAttempt.current = null
+    setMapDirty(false)
     setActiveView('box')
     setBoxMode(mode)
     setBoxLoading(true)
     setBoxError('')
+    setMissingStatus('')
     if (history) window.history.pushState({ view: 'box' }, '', `/box/${boxId}`)
 
     try {
@@ -576,6 +593,15 @@ export default function App() {
         setCurrentBox(box)
         setOriginal(JSON.stringify(box))
         setBoxMissing(true)
+        if (mapSupported) {
+          const entry = await request(`/locations/resolve/${boxId}`).catch(() => null)
+          if (sequence !== openSequence.current) return
+          if (entry?.status === 'archived' || entry?.status === 'reserved') setMissingStatus(entry.status)
+          if (entry && isActive(entry) && entry.type !== 'box') {
+            setMissingStatus('archived')
+            setBoxError(`Номер №${boxId} относится к другой записи. Откройте её через поиск на карте.`)
+          }
+        }
         return
       }
       // The full inventory was cached even if this deep link wasn't opened before.
@@ -591,11 +617,26 @@ export default function App() {
     }
   }
 
+  function readRoute() {
+    const number = parseLocationId(window.location.pathname)
+    const box = number ? null : getInitialBoxId()
+    if (box) { openBox(box, 'view', false); return }
+    openSequence.current++
+    setBoxMode('view')
+    setMapDirty(false)
+    if (number || /^\/map\/?$/.test(window.location.pathname)) {
+      setActiveView('map')
+      if (mapDirty) setMapInstance((value) => value + 1)
+      setMapJump(number ? { number } : null)
+    } else {
+      setActiveView(['/', '/index.html'].includes(window.location.pathname) ? window.history.state?.view || 'home' : 'notfound')
+    }
+  }
+
   useEffect(() => {
     loadBoxes().catch((error) => { setMessage(error.message); setLoading(false) })
-    const initial = getInitialBoxId()
-    if (initial) openBox(initial, 'view', false)
-    else if (!['/', '/index.html'].includes(window.location.pathname)) setActiveView('notfound')
+    readRoute()
+    request('/health').then((data) => setMapSupported(data.map ?? data.storage === 'sqlite')).catch(() => {})
     request('/ai/status').then((data) => setAiEnabled(data.enabled)).catch(() => {})
     const onOffline = () => setOffline(true)
     const onOnline = () => {
@@ -609,41 +650,66 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (activeView !== 'home' || !query.trim() || !mapSupported || offline) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      request(`/search?q=${encodeURIComponent(query.trim())}`, { signal: controller.signal })
+        .then((data) => setInventoryResults({ query, entries: data.results }))
+        .catch(() => {})
+    }, 140)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [activeView, query, mapSupported, offline])
+
+  useEffect(() => {
+    const currentUrl = window.location.pathname + window.location.search + window.location.hash
     const onPop = () => {
       if (dirty && !window.confirm('Есть несохранённые изменения. Выйти без сохранения?')) {
-        window.history.pushState({ view: 'box' }, '', `/box/${currentBox.box_id}`)
+        window.history.pushState({ view: activeView }, '', currentUrl)
         return
       }
-      const id = getInitialBoxId()
-      if (id) openBox(id, 'view', false)
-      else { openSequence.current++; setActiveView(window.history.state?.view || 'home'); setBoxMode('view') }
+      readRoute()
     }
     const beforeUnload = (event) => { if (dirty) { event.preventDefault(); event.returnValue = '' } }
     window.addEventListener('popstate', onPop)
     window.addEventListener('beforeunload', beforeUnload)
     return () => { window.removeEventListener('popstate', onPop); window.removeEventListener('beforeunload', beforeUnload) }
-  }, [dirty, currentBox.box_id, boxes])
+  }, [dirty, activeView, currentBox.box_id, mapJump, mapSupported])
 
-  function navigate(view) {
-    if (view === activeView) return
+  function navigate(view, { number, labels, sticker } = {}) {
+    if (view === activeView && !number && !labels) return
     if (dirty && !window.confirm('Есть несохранённые изменения. Выйти без сохранения?')) return
-    if (view === 'box') { openBox(currentBox.box_id, 'view'); return }
+    if (view === 'box') { openBox(currentBox.box_id || 1, 'view', false); window.history.pushState({ view }, '', `/box/${currentBox.box_id || 1}`); return }
     openSequence.current++
+    setMapDirty(false)
     setBoxMode('view')
     setActiveView(view)
-    window.history.pushState({ view }, '', view === 'box' ? `/box/${currentBox.box_id}` : '/')
+    if (view === 'map') {
+      if (activeView === 'map' && mapDirty) setMapInstance((value) => value + 1)
+      setMapJump(number ? { number, sticker } : null)
+    }
+    if (view === 'labels') {
+      setLabelEntries([])
+      setLabelSelection(labels || null)
+    }
+    window.history.pushState({ view }, '', view === 'map' ? (number ? `/loc/${number}` : '/map') : '/')
   }
 
   async function saveBox() {
     if (offline || saving) return
-    if (!Number.isSafeInteger(currentBox.box_id) || currentBox.box_id < 1) { setMessage('Укажите целый номер ящика больше нуля.'); return }
+    const number = currentBox.box_id
+    if (number !== null && (!Number.isSafeInteger(number) || number < 1)) { setMessage('Укажите целый номер ящика больше нуля.'); return }
     setSaving(true)
     try {
-      const data = await request(`/boxes/${currentBox.box_id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...(boxMissing ? { 'If-None-Match': '*' } : { 'If-Match': currentBox.last_updated || '' }) },
-        body: JSON.stringify(currentBox),
-      })
+      const { items, ...fields } = currentBox
+      const payload = {
+        ...fields,
+        items: items.map(({ _key, ...item }) => item.id || !mapSupported ? item : { ...item, isNew: true }),
+      }
+      const version = currentBox.version ?? currentBox.last_updated
+      const headers = boxMissing ? { 'If-None-Match': '*' } : version ? { 'If-Match': String(version) } : {}
+      const data = number === null
+        ? await writeInventory('/boxes', 'POST', payload, boxSaveAttempt)
+        : await writeInventory(`/boxes/${number}`, 'PUT', payload, boxSaveAttempt, headers)
       const saved = normalizeClientBox(data.box)
       setCurrentBox(saved)
       setOriginal(JSON.stringify(saved))
@@ -653,7 +719,7 @@ export default function App() {
       window.history.pushState(null, '', `/box/${saved.box_id}`)
       setMessage(`Ящик ${saved.box_id} сохранен`)
     } catch (error) {
-      setMessage(error.message)
+      setMessage(error.code === 'client_update_required' ? 'Черновик сохранён на экране. Обновите приложение и откройте свежую версию ящика перед переносом правок.' : error.message)
     } finally {
       setSaving(false)
     }
@@ -664,7 +730,8 @@ export default function App() {
     if (!window.confirm(`Удалить ящик ${currentBox.box_id}?`)) return
     setSaving(true)
     try {
-      await request(`/boxes/${currentBox.box_id}`, { method: 'DELETE' })
+      const version = currentBox.version ?? currentBox.last_updated
+      await request(`/boxes/${currentBox.box_id}`, { method: 'DELETE', headers: version ? { 'If-Match': String(version) } : {} })
       setBoxMode('view'); setActiveView('home')
       window.history.pushState({ view: 'home' }, '', '/')
       await loadBoxes()
@@ -677,14 +744,16 @@ export default function App() {
     if (offline || loading) return
     if (dirty && !window.confirm('Есть несохранённые изменения. Создать другой ящик?')) return
     openSequence.current++
-    const box = normalizeClientBox({ box_id: nextBoxId, items: [{ ...emptyItem }] })
+    boxSaveAttempt.current = null
+    setMapDirty(false)
+    const box = normalizeClientBox({ box_id: mapSupported ? null : nextBoxId, items: [{ ...emptyItem }] })
     setCurrentBox(box)
     setOriginal(JSON.stringify(box))
-    setBoxError(''); setBoxLoading(false)
+    setBoxError(''); setMissingStatus(''); setBoxLoading(false)
     setBoxMissing(true)
     setBoxMode('edit')
     setActiveView('box')
-    window.history.pushState(null, '', `/box/${box.box_id}`)
+    window.history.pushState({ view: 'home' }, '', box.box_id ? `/box/${box.box_id}` : '/')
   }
 
   return (
@@ -693,9 +762,10 @@ export default function App() {
       {scannerOpen && (
         <ScannerModal
           onClose={() => setScannerOpen(false)}
-          onScan={(boxId) => {
+          onScan={({ type, number }) => {
             setScannerOpen(false)
-            openBox(boxId, 'view')
+            if (type === 'box' || !mapSupported) openBox(number, 'view')
+            else navigate('map', { number })
           }}
         />
       )}
@@ -717,6 +787,9 @@ export default function App() {
         <button aria-current={activeView === 'box' ? 'page' : undefined} className={activeView === 'box' ? 'active' : ''} type="button" onClick={() => navigate('box')}>
           <Box size={18} /> Ящик
         </button>
+        {mapSupported && <button aria-current={activeView === 'map' ? 'page' : undefined} className={activeView === 'map' ? 'active' : ''} type="button" onClick={() => navigate('map')}>
+          <MapIcon size={18} /> Карта
+        </button>}
         <button aria-current={activeView === 'list' ? 'page' : undefined} className={activeView === 'list' ? 'active' : ''} type="button" onClick={() => navigate('list')}>
           <List size={18} /> Список
         </button>
@@ -732,6 +805,9 @@ export default function App() {
       {message && <div className="toast no-print" role="status"><span>{message}</span><IconButton label="Закрыть сообщение" onClick={() => setMessage('')}><X size={18} /></IconButton></div>}
 
       <main id="workspace" tabIndex={-1}>
+      {activeView === 'map' && <Suspense fallback={<p role="status">Загружаем карту…</p>}>
+        <RoomMap key={mapInstance} jump={mapJump} onDirty={setMapDirty} onOpenBox={(number) => openBox(number)} onLabels={(labels) => navigate('labels', { labels })} fileToPhoto={fileToPhoto} onInventoryChange={() => loadBoxes().catch(() => {})} />
+      </Suspense>}
       {activeView === 'notfound' && <section className="empty-state"><Package size={40} /><h1>Здесь пока ничего нет</h1><p>Проверьте адрес или вернитесь к своим ящикам.</p><button className="primary" onClick={() => navigate('home')}>К моим ящикам</button></section>}
       {activeView === 'home' && (
         <section className="home-screen no-print">
@@ -741,9 +817,19 @@ export default function App() {
             <input aria-label="Поиск по вещам" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название, описание, владелец…" />
             {query && <IconButton label="Очистить поиск" onClick={() => setQuery('')}><X size={16} /></IconButton>}
           </label><button className="scan-cta" type="button" onClick={() => setScannerOpen(true)}><QrCode size={22} /> Сканировать QR</button></div>
+          {query.trim() && !offline && inventoryResults?.query === query ? <>
+            <div className="section-heading"><h2>Результаты поиска <span className="count-badge">{inventoryResults.entries.length}</span></h2></div>
+            {inventoryResults.entries.length ? <ul className="catalog-search-results">
+              {inventoryResults.entries.map((entry) => <li key={entry.number}>
+                <div><strong>{isActive(entry) ? inventoryTitle(entry) : `№${entry.number}`}</strong><p>{statusText[entry.status] || [TYPES[entry.type], addressText(entry.address) || 'Место не назначено'].filter(Boolean).join(' · ')}</p></div>
+                <div className="actions">{entry.type === 'box' && isActive(entry) && <button className="text-button" onClick={() => openBox(entry.number)}>Открыть ящик</button>}<button className="secondary" onClick={() => navigate('map', { number: entry.number })}>Показать на карте</button></div>
+              </li>)}
+            </ul> : <p className="empty-state">Совпадений нет.</p>}
+          </> : <>
           <div className="section-heading"><h2>{query ? 'Результаты поиска' : 'Мои ящики'} <span className="count-badge">{filtered.length}</span></h2><button className="text-button" onClick={() => navigate('list')}>Весь список <ArrowUpRight size={16} /></button></div>
           {loading ? <div className="collection-grid" role="status" aria-label="Загрузка ящиков">{[1, 2, 3].map((id) => <div className="card-skeleton" key={id}><span /><span /><span /></div>)}</div> : filtered.length ? <div className="collection-grid">{filtered.map((box) => <button className="storage-card" key={box.box_id} onClick={() => openBox(box.box_id, 'view')}><div className="card-photo"><ItemPhoto item={getPhotoItem(box)} boxId={box.box_id} variant="large" /><span className="box-number">№ {box.box_id}</span></div><div className="card-body"><div className="card-title"><h3>Ящик {box.box_id}</h3><ArrowUpRight size={18} /></div><p>{getItemTitles(box.items) || 'Пока без вещей'}</p><div className="card-meta"><span>{box.items.length} предм.</span>{box.items.some((item) => item.owner) && <span>{[...new Set(box.items.map((item) => item.owner).filter(Boolean))].join(', ')}</span>}</div></div></button>)}</div> : <div className="empty-state"><Package size={40} /><h2>{query ? 'Ничего не нашлось' : 'У каждой вещи будет своё место'}</h2><p>{query ? 'Попробуйте другое название, описание или имя владельца.' : 'Создайте первый ящик и добавьте вещи. Его можно будет открыть по QR на наклейке.'}</p><button className="secondary" disabled={offline} onClick={query ? () => setQuery('') : startNewBox}>{query ? 'Сбросить поиск' : 'Создать ящик'}</button></div>}
-          <div className="storage-tip"><QrCode size={22} /><p><strong>Наклейка — короткий путь к вещам.</strong><br />Сканируйте QR на ящике, чтобы посмотреть, что внутри.</p><button className="text-button" onClick={() => navigate('labels')}>Напечатать QR <ArrowUpRight size={16} /></button></div>
+          </>}
+          <div className="storage-tip"><QrCode size={22} /><p><strong>Наклейка — короткий путь к вещам.</strong><br />Сканируйте QR, чтобы открыть запись.</p><button className="text-button" onClick={() => navigate('labels')}>Напечатать QR <ArrowUpRight size={16} /></button></div>
         </section>
       )}
 
@@ -756,16 +842,16 @@ export default function App() {
               onChange={(box) => setCurrentBox(normalizeClientBox(box))}
               onSave={saveBox}
               onDelete={deleteBox}
-              onCancel={() => { if (!dirty || window.confirm('Отменить несохранённые изменения?')) { setCurrentBox(JSON.parse(original)); setBoxMode('view') } }}
+              onCancel={() => { if (!dirty || window.confirm('Отменить несохранённые изменения?')) { if (!currentBox.box_id) { setActiveView('home'); setBoxMode('view') } else { setCurrentBox(JSON.parse(original)); setBoxMode('view') } } }}
               saving={saving}
               missing={boxMissing}
               offline={offline}
               aiEnabled={aiEnabled}
             />
           ) : (
-            <BoxViewer box={currentBox} missing={boxMissing} offline={offline} onEdit={() => setBoxMode('edit')} />
+            <BoxViewer box={currentBox} missing={boxMissing} missingStatus={missingStatus} offline={offline} onEdit={() => setBoxMode('edit')} onMap={mapSupported ? (number) => navigate('map', { number }) : null} />
           )}
-          {!boxLoading && !boxError && <aside className="panel qr-panel no-print"><div className="panel-title"><QrCode size={20} /><h2>QR ящика {currentBox.box_id}</h2></div><QrLabel boxId={currentBox.box_id} /><a className="box-permalink" href={boxLink(currentBox.box_id)}>{`/box/${currentBox.box_id}`}</a><p className="muted">Ссылка на этот ящик всегда остаётся прежней.</p><button className="secondary" onClick={() => { setLabelRange({ from: currentBox.box_id, to: currentBox.box_id }); navigate('labels') }}><Printer size={18} /> Печать наклейки</button></aside>}
+          {!boxLoading && !boxError && currentBox.box_id && <aside className="panel qr-panel no-print"><div className="panel-title"><QrCode size={20} /><h2>QR ящика {currentBox.box_id}</h2></div><QrLabel boxId={currentBox.box_id} /><a className="box-permalink" href={boxLink(currentBox.box_id)}>{`/box/${currentBox.box_id}`}</a><p className="muted">Ссылка на этот ящик всегда остаётся прежней.</p><button className="secondary" onClick={() => { setLabelRange({ from: currentBox.box_id, to: currentBox.box_id }); navigate('labels', { labels: [currentBox.box_id] }) }}><Printer size={18} /> Печать наклейки</button></aside>}
         </div>
       )}
 
@@ -796,6 +882,9 @@ export default function App() {
 
       {activeView === 'labels' && (
         <section className="print-surface">
+          {mapSupported && <Suspense fallback={<p className="no-print" role="status">Загружаем наклейки…</p>}>
+            <LabelTools range={labelRange} setRange={setLabelRange} selection={labelSelection} offline={offline} onLabels={setLabelEntries} includeAddress={includeAddress} onIncludeAddress={setIncludeAddress} onMap={(number) => navigate('map', { number, sticker: true })} />
+          </Suspense>}
           <div className="print-toolbar no-print">
             <div className="segmented-control" role="group" aria-label="Режим печати наклеек">
               <button
@@ -813,8 +902,8 @@ export default function App() {
                 Мини-принтер
               </button>
             </div>
-            <label>С <input value={labelRange.from} inputMode="numeric" onChange={(event) => setLabelRange({ ...labelRange, from: event.target.value })} /></label>
-            <label>По <input value={labelRange.to} inputMode="numeric" onChange={(event) => setLabelRange({ ...labelRange, to: event.target.value })} /></label>
+            {!mapSupported && <><label>С <input value={labelRange.from} inputMode="numeric" onChange={(event) => setLabelRange({ ...labelRange, from: event.target.value })} /></label>
+            <label>По <input value={labelRange.to} inputMode="numeric" onChange={(event) => setLabelRange({ ...labelRange, to: event.target.value })} /></label></>}
             {labelSettings.mode !== 'mini' && (
               <>
                 <label>Колонки <input value={labelSettings.columns} inputMode="numeric" onChange={(event) => setLabelSettings({ ...labelSettings, columns: event.target.value })} /></label>
@@ -825,9 +914,9 @@ export default function App() {
                 <label>QR, мм <input value={labelSettings.qrSize} inputMode="numeric" onChange={(event) => setLabelSettings({ ...labelSettings, qrSize: event.target.value })} /></label>
               </>
             )}
-            <button className="primary" type="button" onClick={() => window.print()}><Printer size={18} /> Печать</button>
+            <button className="primary" type="button" disabled={mapSupported && !labelEntries.length} onClick={() => window.print()}><Printer size={18} /> Печать</button>
           </div>
-          <PrintableLabels from={labelRange.from} to={labelRange.to} settings={labelSettings} />
+          <PrintableLabels from={labelRange.from} to={labelRange.to} settings={labelSettings} labels={mapSupported ? labelEntries : undefined} includeAddress={includeAddress} />
         </section>
       )}
 

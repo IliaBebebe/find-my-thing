@@ -1,6 +1,7 @@
 const CACHE_NAME = 'find-my-thing-shell-__BUILD_ID__'
 const DATA_CACHE = 'find-my-thing-data-v1'
 const APP_SHELL = __PRECACHE__
+let mapCacheWrite = Promise.resolve()
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)))
@@ -22,6 +23,25 @@ self.addEventListener('activate', (event) => {
     })(),
   )
 })
+
+async function storeMap(cache, url, map) {
+  const revision = map?.snapshotRevision
+  if (!Number.isSafeInteger(revision)) return
+  mapCacheWrite = mapCacheWrite.catch(() => {}).then(async () => {
+    const previous = await cache.match(url)
+    if (previous && Number(previous.headers.get('X-Storage-Revision')) > revision) return
+    const headers = { 'Content-Type': 'application/json', 'X-Storage-Cached-At': new Date().toISOString(), 'X-Storage-Revision': String(revision) }
+    await cache.put(url, new Response(JSON.stringify({ map }), { headers }))
+  })
+  await mapCacheWrite
+}
+
+async function refreshKnownMap(cache, origin) {
+  const url = `${origin}/api/map`
+  if (!(await cache.match(url))) return
+  const response = await fetch(url)
+  if (response.ok) await storeMap(cache, url, (await response.json()).map)
+}
 
 self.addEventListener('fetch', (event) => {
   const { request } = event
@@ -49,13 +69,51 @@ self.addEventListener('fetch', (event) => {
             data.boxes.sort((a, b) => a.box_id - b.box_id)
             await cache.put(listUrl, new Response(JSON.stringify(data), { headers }))
           }
+          await refreshKnownMap(cache, url.origin)
         } catch { /* A cache quota failure must not turn a successful save into an error. */ }
       }
       return response
     })())
     return
   }
+  if (request.method !== 'GET' && /^(?:\/api\/map\/changes|\/api\/items(?:\/[^/]+)?|\/api\/placements\/move|\/api\/labels\/reservations)$/.test(url.pathname)) {
+    event.respondWith((async () => {
+      const response = await fetch(request)
+      if (response.ok) {
+        try {
+          const cache = await caches.open(DATA_CACHE)
+          const map = url.pathname === '/api/map/changes' || url.pathname === '/api/placements/move'
+            ? (await response.clone().json()).map : null
+          if (map) await storeMap(cache, `${url.origin}/api/map`, map)
+          else await refreshKnownMap(cache, url.origin)
+          if (request.method === 'PATCH' && url.pathname.startsWith('/api/items/')) await cache.delete(url.href)
+        } catch { /* The write has already been confirmed by the server. */ }
+      }
+      return response
+    })())
+    return
+  }
   if (request.method !== 'GET') return
+  if (url.pathname === '/api/map' || /^\/api\/items\/[^/]+$/.test(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(DATA_CACHE)
+      try {
+        const response = await fetch(request)
+        if (response.ok) {
+          if (url.pathname === '/api/map') await response.clone().json().then(({ map }) => storeMap(cache, url.href, map)).catch(() => {})
+          else await cache.put(url.href, response.clone()).catch(() => {})
+        } else if (response.status === 404) await cache.delete(url.href)
+        return response
+      } catch {
+        const cached = await cache.match(url.href)
+        if (!cached) return Response.json({ error: 'Для первой загрузки нужен интернет.' }, { status: 503 })
+        const headers = new Headers(cached.headers)
+        headers.set('X-Storage-Offline', 'true')
+        return new Response(cached.body, { headers })
+      }
+    })())
+    return
+  }
   if (/^\/api\/boxes(?:\/\d+)?$/.test(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(DATA_CACHE)
@@ -95,7 +153,9 @@ self.addEventListener('fetch', (event) => {
           if (previous) return previous
         }
       }
-      return fetch(request)
+      const response = await fetch(request)
+      if (response.ok && url.pathname.startsWith('/assets/')) await cache.put(request, response.clone()).catch(() => {})
+      return response
     })(),
   )
 })
