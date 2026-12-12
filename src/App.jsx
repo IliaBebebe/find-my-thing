@@ -1,0 +1,871 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import jsQR from 'jsqr'
+import { QRCodeSVG } from 'qrcode.react'
+import { parseBoxId } from './box-links.js'
+import PwaControls from './PwaControls.jsx'
+import DescriptionAssistant from './DescriptionAssistant.jsx'
+import {
+  Box,
+  Camera,
+  Edit3,
+  Eye,
+  FileText,
+  Image,
+  ImageOff,
+  List,
+  Plus,
+  Printer,
+  QrCode,
+  Save,
+  Search,
+  Trash2,
+  X,
+  ArrowLeft,
+  ArrowUpRight,
+  Package,
+} from 'lucide-react'
+
+const emptyItem = { title: '', category: '', owner: '', size: '', details: '', photo: '' }
+const emptyBox = { box_id: 1, items: [{ ...emptyItem }] }
+const defaultLabelSettings = {
+  mode: 'grid',
+  columns: 3,
+  rows: 4,
+  width: 58,
+  height: 48,
+  gap: 4,
+  qrSize: 30,
+}
+
+function clampNumber(value, fallback, min, max) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return fallback
+  return Math.min(Math.max(number, min), max)
+}
+
+function getInitialBoxId() {
+  return parseBoxId(window.location.href)
+}
+
+function normalizeClientBox(box) {
+  return {
+    ...box,
+    items: Array.isArray(box.items) ? box.items.map((item) => ({ ...emptyItem, ...item, _key: item._key || crypto.randomUUID() })) : [],
+  }
+}
+
+function getPhotoItem(box) {
+  const items = box.items || []
+  return items.find((item) => item.photo) || items[0] || emptyItem
+}
+
+function getItemTitles(items = []) {
+  return items.map((item) => item.title).filter(Boolean).join(', ')
+}
+
+function ItemPhoto({ item, boxId, variant = 'large' }) {
+  const photo = item?.photo || ''
+  const title = item?.title || `Box ${boxId}`
+
+  return (
+    <div className={`item-photo item-photo-${variant}${photo ? '' : ' empty'}`} aria-hidden={!photo}>
+      {photo ? (
+        <img src={photo} alt={title} loading="lazy" />
+      ) : variant === 'large' ? (
+        <Box size={34} />
+      ) : (
+        null
+      )}
+    </div>
+  )
+}
+
+function boxLink(boxId) {
+  return `${window.location.origin}/box/${boxId}`
+}
+
+async function request(path, options) {
+  const response = await fetch(`/api${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  })
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    const error = new Error(body.error || 'Ошибка запроса')
+    error.status = response.status
+    throw error
+  }
+
+  if (response.status === 204) return null
+  const data = await response.json()
+  if (response.headers.get('X-Storage-Offline')) data.offline = true
+  return data
+}
+
+async function fileToPhoto(file) {
+  if (!file) return ''
+
+  const imageUrl = URL.createObjectURL(file)
+
+  try {
+    const image = new window.Image()
+    image.decoding = 'async'
+    await new Promise((resolve, reject) => {
+      image.onload = resolve
+      image.onerror = reject
+      image.src = imageUrl
+    })
+
+    const maxSide = 1280
+    const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight))
+    const width = Math.max(1, Math.round(image.naturalWidth * scale))
+    const height = Math.max(1, Math.round(image.naturalHeight * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')
+    context.drawImage(image, 0, 0, width, height)
+    return canvas.toDataURL('image/jpeg', 0.78)
+  } finally {
+    URL.revokeObjectURL(imageUrl)
+  }
+}
+
+function IconButton({ children, label, ...props }) {
+  return (
+    <button className="icon-button" aria-label={label} title={label} type="button" {...props}>
+      {children}
+    </button>
+  )
+}
+
+function QrLabel({ boxId, compact = false, qrSize = 132 }) {
+  const size = compact ? qrSize : 220
+
+  return (
+    <div className={compact ? 'qr-label compact' : 'qr-label'}>
+      <QRCodeSVG className="sticker-qr" value={boxLink(boxId)} size={size} level="H" marginSize={4} boostLevel />
+      <span>{boxId}</span>
+    </div>
+  )
+}
+
+function ScannerModal({ onClose, onScan }) {
+  const videoRef = useRef(null)
+  const canvasRef = useRef(null)
+  const streamRef = useRef(null)
+  const timerRef = useRef(null)
+  const detectorRef = useRef(null)
+  const activeRef = useRef(false)
+  const [error, setError] = useState('')
+  const [active, setActive] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const [manualId, setManualId] = useState('')
+  const scanHandler = useRef(onScan)
+  scanHandler.current = onScan
+  const attempt = useRef(0)
+  const closeRef = useRef(null)
+
+  const handleDecoded = useCallback((decoded) => {
+    const id = parseBoxId(decoded)
+    if (!id) return false
+    scanHandler.current(id)
+    return true
+  }, [])
+
+  const decodeFrame = useCallback(async () => {
+    if (!activeRef.current) return
+
+    const video = videoRef.current
+    const canvas = canvasRef.current
+    const width = video?.videoWidth || 0
+    const height = video?.videoHeight || 0
+
+    if (video && canvas && width > 0 && height > 0) {
+      try {
+        const detector = detectorRef.current
+        if (detector) {
+          const codes = await detector.detect(video)
+          if (!activeRef.current) return
+          const value = codes.find((code) => code.rawValue)?.rawValue
+          if (value && handleDecoded(value)) return
+        }
+      } catch {
+        detectorRef.current = null
+      }
+
+      try {
+        canvas.width = width
+        canvas.height = height
+        const context = canvas.getContext('2d', { willReadFrequently: true })
+        context.drawImage(video, 0, 0, width, height)
+        const image = context.getImageData(0, 0, width, height)
+        const code = jsQR(image.data, width, height, { inversionAttempts: 'attemptBoth' })
+        if (code?.data && handleDecoded(code.data)) return
+      } catch {
+        // Transient frame read errors can happen in installed mobile PWAs.
+      }
+    }
+
+    timerRef.current = window.setTimeout(decodeFrame, 140)
+  }, [handleDecoded])
+
+  const stopScanner = useCallback(() => {
+    attempt.current++
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+
+    streamRef.current?.getTracks().forEach((track) => track.stop())
+    streamRef.current = null
+
+    if (videoRef.current) {
+      videoRef.current.pause()
+      videoRef.current.srcObject = null
+    }
+
+    activeRef.current = false
+    setActive(false)
+  }, [])
+
+  const startScanner = useCallback(async () => {
+    stopScanner()
+    const currentAttempt = attempt.current
+    setStarting(true)
+    setError('')
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('getUserMedia is not supported')
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+      })
+      if (attempt.current !== currentAttempt) { stream.getTracks().forEach((track) => track.stop()); return }
+
+      streamRef.current = stream
+
+      const video = videoRef.current
+      if (!video) { stream.getTracks().forEach((track) => track.stop()); return }
+      video.srcObject = stream
+      video.muted = true
+      video.playsInline = true
+      await video.play()
+      if (attempt.current !== currentAttempt) return
+
+      if ('BarcodeDetector' in window) {
+        try { detectorRef.current = new window.BarcodeDetector({ formats: ['qr_code'] }) }
+        catch { detectorRef.current = null }
+      }
+
+      activeRef.current = true
+      setActive(true)
+      timerRef.current = window.setTimeout(decodeFrame, 120)
+    } catch (scannerError) {
+      if (attempt.current !== currentAttempt) return
+      console.warn('Find My Thing scanner failed to start', scannerError)
+      stopScanner()
+      setStarting(false)
+      setError('Камера недоступна. Разрешите доступ в браузере или введите номер с наклейки.')
+    } finally {
+      if (attempt.current === currentAttempt) setStarting(false)
+    }
+  }, [decodeFrame, stopScanner])
+
+  useEffect(() => {
+    const previousFocus = document.activeElement
+    closeRef.current?.focus()
+    startScanner()
+    const onVisibility = () => { if (document.hidden) stopScanner(); else startScanner() }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      stopScanner()
+      document.removeEventListener('visibilitychange', onVisibility)
+      previousFocus?.focus()
+    }
+  }, [startScanner, stopScanner])
+
+  return (
+    <div className="scanner" role="dialog" aria-modal="true" aria-label="Сканировать QR" onKeyDown={(event) => {
+      if (event.key === 'Escape') onClose()
+      if (event.key === 'Tab') {
+        const controls = [...event.currentTarget.querySelectorAll('button:not(:disabled), input')]
+        const first = controls[0], last = controls.at(-1)
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+      }
+    }}>
+      <video ref={videoRef} className="scanner-video" playsInline muted autoPlay />
+      <canvas ref={canvasRef} className="scanner-canvas" aria-hidden="true" />
+      <div className="scan-frame" />
+      <p className="scanner-hint">Наведите камеру на QR ящика</p>
+      {!active && (
+        <button className="scanner-start primary" type="button" onClick={startScanner} disabled={starting}>
+          <Camera size={20} /> {starting ? 'Запуск камеры' : 'Включить камеру'}
+        </button>
+      )}
+      {error && <div className="scan-error">{error}</div>}
+      <form className="scanner-manual" onSubmit={(event) => { event.preventDefault(); if (!handleDecoded(manualId)) setError('Введите целый номер ящика больше нуля.') }}><label htmlFor="manual-box">Или номер с наклейки</label><div><input id="manual-box" inputMode="numeric" placeholder="Номер ящика" value={manualId} onChange={(event) => setManualId(event.target.value)} /><button className="primary" type="submit">Открыть</button></div></form>
+      <button className="icon-button" aria-label="Закрыть сканер" onClick={onClose} ref={closeRef}>
+        <X size={22} />
+      </button>
+    </div>
+  )
+}
+
+function BoxViewer({ box, missing, onEdit, offline }) {
+  return (
+    <section className="panel viewer-panel">
+      <div className="panel-title">
+        <Eye size={20} />
+        <h2>Ящик {box.box_id}</h2><span className="count-badge">{missing ? 'Новый' : `${box.items.length} предм.`}</span>
+      </div>
+
+      {missing ? (
+        <div className="empty-state">
+          <strong>Ящик пока не создан</strong>
+          <p>QR-код распознан, но записи с таким номером еще нет.</p>
+        </div>
+      ) : (
+        <div className="view-list">
+          {box.items.length ? box.items.map((item, index) => (
+            <article className="view-item" key={index}>
+              <strong>{item.title || 'Без названия'}</strong>
+              <dl>
+                <div><dt>Категория</dt><dd>{item.category || '-'}</dd></div>
+                <div><dt>Владелец</dt><dd>{item.owner || '-'}</dd></div>
+                <div><dt>Размер</dt><dd>{item.size || '-'}</dd></div>
+                <div><dt>Описание</dt><dd>{item.details || '-'}</dd></div>
+              </dl>
+              {item.photo && <ItemPhoto item={item} boxId={box.box_id} variant="view" />}
+            </article>
+          )) : <p className="muted">В ящике нет предметов.</p>}
+        </div>
+      )}
+
+      <button className="primary" type="button" onClick={onEdit} disabled={offline}>
+        <Edit3 size={18} /> Редактировать
+      </button>
+    </section>
+  )
+}
+
+function BoxEditor({ box, onChange, onSave, onDelete, onCancel, saving, missing, offline, aiEnabled }) {
+  const [photoError, setPhotoError] = useState('')
+  const latestBox = useRef(box)
+  latestBox.current = box
+  const setItem = (index, key, value) => {
+    const next = box.items.map((item, itemIndex) => (
+      itemIndex === index ? { ...item, [key]: value } : item
+    ))
+    onChange({ ...box, items: next })
+  }
+
+  const setItemPhoto = async (index, file) => {
+    try {
+      setPhotoError('')
+      const photo = await fileToPhoto(file)
+      const current = latestBox.current
+      if (photo && current.items.some((entry) => entry._key === box.items[index]._key)) {
+        onChange({ ...current, items: current.items.map((entry) => entry._key === box.items[index]._key ? { ...entry, photo } : entry) })
+      }
+    } catch {
+      setPhotoError('Не удалось прочитать фото. Попробуйте другой файл.')
+    }
+  }
+
+  return (
+    <section className="panel editor-panel">
+      <div className="panel-title">
+        <Box size={20} />
+        <h2>{missing ? 'Новый ящик' : 'Редактирование'}</h2>
+      </div>
+
+      <fieldset disabled={saving || offline} className="editor-fields">
+      <label className="field number-field">
+        <span>Номер</span>
+        <input
+          inputMode="numeric"
+          type="number" min="1" step="1" readOnly={!missing}
+          value={box.box_id}
+          onChange={(event) => onChange({ ...box, box_id: Number(event.target.value || 0) })}
+        />
+      </label>
+
+      <div className="items-list">
+        {box.items.map((item, index) => (
+          <div className="item-row" key={item._key}>
+            <div className="item-heading"><strong>Предмет {index + 1}</strong><IconButton label="Удалить предмет" onClick={() => onChange({ ...box, items: box.items.filter((_, itemIndex) => itemIndex !== index) })}><Trash2 size={18} /></IconButton></div>
+            <label className="field item-name"><span>Название</span><input placeholder="Например, зимние сапоги" value={item.title} onChange={(event) => setItem(index, 'title', event.target.value)} /></label>
+            <label className="field"><span>Категория</span><input placeholder="Обувь, одежда, техника…" value={item.category} onChange={(event) => setItem(index, 'category', event.target.value)} /></label>
+            <label className="field"><span>Владелец</span><input placeholder="Чья это вещь" value={item.owner} onChange={(event) => setItem(index, 'owner', event.target.value)} /></label>
+            <label className="field"><span>Размер</span><input placeholder="Если есть" value={item.size} onChange={(event) => setItem(index, 'size', event.target.value)} /></label>
+            <label className="field item-details"><span>Описание</span><textarea placeholder="Цвет, особенности, состояние" rows={3} value={item.details} onChange={(event) => setItem(index, 'details', event.target.value)} /></label>
+            <div className="photo-field">
+              {item.photo ? (
+                <img src={item.photo} alt={`Фото: ${item.title || 'предмет'}`} />
+              ) : (
+                <div className="photo-placeholder">
+                  <Image size={18} />
+                </div>
+              )}
+              <label className="photo-upload">
+                <input
+                  accept="image/*"
+                  capture="environment"
+                  type="file"
+                  onChange={(event) => {
+                    setItemPhoto(index, event.target.files?.[0])
+                    event.target.value = ''
+                  }}
+                />
+                <Image size={16} /> Фото
+              </label>
+              {item.photo && (
+                <IconButton label="Убрать фото" onClick={() => setItem(index, 'photo', '')}>
+                  <ImageOff size={18} />
+                </IconButton>
+              )}
+            </div>
+            <DescriptionAssistant photo={item.photo} details={item.details} onApply={(value) => setItem(index, 'details', value)} enabled={aiEnabled} offline={offline} locked={saving} />
+          </div>
+        ))}
+      </div>
+
+      {photoError && <p className="inline-error" role="alert">{photoError}</p>}
+      <div className="actions editor-actions">
+        <button className="secondary" type="button" onClick={() => onChange({ ...box, items: [...box.items, { ...emptyItem }] })}>
+          <Plus size={18} /> Предмет
+        </button>
+        <button className="primary" type="button" onClick={onSave} disabled={saving}>
+          <Save size={18} /> {saving ? 'Сохранение' : 'Сохранить'}
+        </button>
+        <button className="secondary" type="button" onClick={onCancel}>
+          <Eye size={18} /> Просмотр
+        </button>
+        {!missing && (
+          <button className="danger" type="button" onClick={onDelete}>
+            <Trash2 size={18} /> Ящик
+          </button>
+        )}
+      </div>
+      </fieldset>
+    </section>
+  )
+}
+
+function PrintableLabels({ from, to, settings }) {
+  const ids = []
+  for (let id = Number(from); id <= Number(to); id += 1) {
+    if (id > 0) ids.push(id)
+  }
+
+  if (settings.mode === 'mini') {
+    return (
+      <div className="mini-label-pages">
+        {ids.map((id) => (
+          <div className="mini-label-page" key={id}>
+            <QrLabel boxId={id} />
+            <strong>Ящик {id}</strong>
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  const columns = clampNumber(settings.columns, defaultLabelSettings.columns, 1, 6)
+  const rows = clampNumber(settings.rows, defaultLabelSettings.rows, 1, 10)
+  const labelsPerPage = columns * rows
+  const pages = []
+
+  for (let index = 0; index < ids.length; index += labelsPerPage) {
+    pages.push(ids.slice(index, index + labelsPerPage))
+  }
+
+  const style = {
+    '--label-columns': columns,
+    '--label-rows': rows,
+    '--label-width': `${clampNumber(settings.width, defaultLabelSettings.width, 30, 95)}mm`,
+    '--label-height': `${clampNumber(settings.height, defaultLabelSettings.height, 24, 80)}mm`,
+    '--label-gap': `${clampNumber(settings.gap, defaultLabelSettings.gap, 0, 12)}mm`,
+    '--label-qr-size': `${clampNumber(settings.qrSize, defaultLabelSettings.qrSize, 16, 58)}mm`,
+  }
+
+  return (
+    <div className="label-pages" style={style}>
+      {pages.map((pageIds, pageIndex) => (
+        <div className="label-page" key={pageIndex}>
+          {pageIds.map((id) => (
+            <div className="sticker" key={id}>
+              <QrLabel boxId={id} compact />
+              <strong>Ящик {id}</strong>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export default function App() {
+  const [boxes, setBoxes] = useState([])
+  const [query, setQuery] = useState('')
+  const [currentBox, setCurrentBox] = useState(() => normalizeClientBox(emptyBox))
+  const [activeView, setActiveView] = useState('home')
+  const [boxMode, setBoxMode] = useState('view')
+  const [boxMissing, setBoxMissing] = useState(false)
+  const [scannerOpen, setScannerOpen] = useState(false)
+  const [labelRange, setLabelRange] = useState({ from: 1, to: 12 })
+  const [labelSettings, setLabelSettings] = useState(defaultLabelSettings)
+  const [message, setMessage] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [boxLoading, setBoxLoading] = useState(false)
+  const [boxError, setBoxError] = useState('')
+  const [offline, setOffline] = useState(!navigator.onLine)
+  const [aiEnabled, setAiEnabled] = useState(false)
+  const [original, setOriginal] = useState(JSON.stringify(emptyBox))
+  const openSequence = useRef(0)
+  const dirty = boxMode === 'edit' && JSON.stringify(currentBox) !== original
+
+  const filtered = useMemo(() => {
+    const term = query.trim().toLocaleLowerCase('ru-RU')
+    return boxes.filter((box) => [box.box_id, ...box.items.flatMap((item) => [item.title, item.category, item.owner, item.size, item.details])].join(' ').toLocaleLowerCase('ru-RU').includes(term))
+  }, [boxes, query])
+  const nextBoxId = boxes.reduce((max, box) => Math.max(max, box.box_id), 0) + 1
+
+  async function loadBoxes() {
+    const data = await request('/boxes')
+    setBoxes(data.boxes.map(normalizeClientBox))
+    setOffline(Boolean(data.offline) || !navigator.onLine)
+    setLoading(false)
+    return data.boxes.map(normalizeClientBox)
+  }
+
+  async function openBox(boxId, mode = 'view', history = true) {
+    if (history && dirty && !window.confirm('Есть несохранённые изменения. Выйти без сохранения?')) return
+    if (!Number.isSafeInteger(Number(boxId)) || Number(boxId) < 1) return
+    const sequence = ++openSequence.current
+    setActiveView('box')
+    setBoxMode(mode)
+    setBoxLoading(true)
+    setBoxError('')
+    if (history) window.history.pushState({ view: 'box' }, '', `/box/${boxId}`)
+
+    try {
+      const data = await request(`/boxes/${boxId}`)
+      if (sequence !== openSequence.current) return
+      const box = normalizeClientBox(data.box)
+      setCurrentBox(box)
+      setOriginal(JSON.stringify(box))
+      setBoxMissing(false)
+      setOffline(Boolean(data.offline) || !navigator.onLine)
+    } catch (error) {
+      if (sequence !== openSequence.current) return
+      if (error.status === 404) {
+        const box = { box_id: Number(boxId), items: [] }
+        setCurrentBox(box)
+        setOriginal(JSON.stringify(box))
+        setBoxMissing(true)
+        return
+      }
+      // The full inventory was cached even if this deep link wasn't opened before.
+      const cachedBoxes = await request('/boxes').catch(() => ({ boxes: [] }))
+      if (sequence !== openSequence.current) return
+      const fallback = cachedBoxes.boxes.find((box) => box.box_id === Number(boxId))
+      if (fallback && (cachedBoxes.offline || !navigator.onLine)) {
+        const cached = normalizeClientBox(fallback)
+        setCurrentBox(cached); setOriginal(JSON.stringify(cached)); setBoxMissing(false); setOffline(true)
+      } else setBoxError(error.message)
+    } finally {
+      if (sequence === openSequence.current) setBoxLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadBoxes().catch((error) => { setMessage(error.message); setLoading(false) })
+    const initial = getInitialBoxId()
+    if (initial) openBox(initial, 'view', false)
+    else if (!['/', '/index.html'].includes(window.location.pathname)) setActiveView('notfound')
+    request('/ai/status').then((data) => setAiEnabled(data.enabled)).catch(() => {})
+    const onOffline = () => setOffline(true)
+    const onOnline = () => {
+      loadBoxes().catch(() => setOffline(true))
+      request('/ai/status').then((data) => setAiEnabled(data.enabled)).catch(() => {})
+    }
+    window.addEventListener('offline', onOffline)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('storage-cache-ready', onOnline)
+    return () => { window.removeEventListener('offline', onOffline); window.removeEventListener('online', onOnline); window.removeEventListener('storage-cache-ready', onOnline) }
+  }, [])
+
+  useEffect(() => {
+    const onPop = () => {
+      if (dirty && !window.confirm('Есть несохранённые изменения. Выйти без сохранения?')) {
+        window.history.pushState({ view: 'box' }, '', `/box/${currentBox.box_id}`)
+        return
+      }
+      const id = getInitialBoxId()
+      if (id) openBox(id, 'view', false)
+      else { openSequence.current++; setActiveView(window.history.state?.view || 'home'); setBoxMode('view') }
+    }
+    const beforeUnload = (event) => { if (dirty) { event.preventDefault(); event.returnValue = '' } }
+    window.addEventListener('popstate', onPop)
+    window.addEventListener('beforeunload', beforeUnload)
+    return () => { window.removeEventListener('popstate', onPop); window.removeEventListener('beforeunload', beforeUnload) }
+  }, [dirty, currentBox.box_id, boxes])
+
+  function navigate(view) {
+    if (view === activeView) return
+    if (dirty && !window.confirm('Есть несохранённые изменения. Выйти без сохранения?')) return
+    if (view === 'box') { openBox(currentBox.box_id, 'view'); return }
+    openSequence.current++
+    setBoxMode('view')
+    setActiveView(view)
+    window.history.pushState({ view }, '', view === 'box' ? `/box/${currentBox.box_id}` : '/')
+  }
+
+  async function saveBox() {
+    if (offline || saving) return
+    if (!Number.isSafeInteger(currentBox.box_id) || currentBox.box_id < 1) { setMessage('Укажите целый номер ящика больше нуля.'); return }
+    setSaving(true)
+    try {
+      const data = await request(`/boxes/${currentBox.box_id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...(boxMissing ? { 'If-None-Match': '*' } : { 'If-Match': currentBox.last_updated || '' }) },
+        body: JSON.stringify(currentBox),
+      })
+      const saved = normalizeClientBox(data.box)
+      setCurrentBox(saved)
+      setOriginal(JSON.stringify(saved))
+      setBoxMissing(false)
+      setBoxMode('view')
+      await loadBoxes().catch(() => setMessage('Ящик сохранён. Список обновится после восстановления связи.'))
+      window.history.pushState(null, '', `/box/${saved.box_id}`)
+      setMessage(`Ящик ${saved.box_id} сохранен`)
+    } catch (error) {
+      setMessage(error.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deleteBox() {
+    if (offline || saving) return
+    if (!window.confirm(`Удалить ящик ${currentBox.box_id}?`)) return
+    setSaving(true)
+    try {
+      await request(`/boxes/${currentBox.box_id}`, { method: 'DELETE' })
+      setBoxMode('view'); setActiveView('home')
+      window.history.pushState({ view: 'home' }, '', '/')
+      await loadBoxes()
+      setMessage('Ящик удалён')
+    } catch (error) { setMessage(error.message) }
+    finally { setSaving(false) }
+  }
+
+  function startNewBox() {
+    if (offline || loading) return
+    if (dirty && !window.confirm('Есть несохранённые изменения. Создать другой ящик?')) return
+    openSequence.current++
+    const box = normalizeClientBox({ box_id: nextBoxId, items: [{ ...emptyItem }] })
+    setCurrentBox(box)
+    setOriginal(JSON.stringify(box))
+    setBoxError(''); setBoxLoading(false)
+    setBoxMissing(true)
+    setBoxMode('edit')
+    setActiveView('box')
+    window.history.pushState(null, '', `/box/${box.box_id}`)
+  }
+
+  return (
+    <div className="app-shell">
+      <a className="skip-link" href="#workspace">К содержимому</a>
+      {scannerOpen && (
+        <ScannerModal
+          onClose={() => setScannerOpen(false)}
+          onScan={(boxId) => {
+            setScannerOpen(false)
+            openBox(boxId, 'view')
+          }}
+        />
+      )}
+
+      <header className="topbar no-print">
+        <button className="brand" type="button" onClick={() => navigate('home')} aria-label="Find My Thing — главная"><span className="brand-mark"><Package size={24} /></span><span>Find My Thing<small>Учебный проект · демо-данные</small></span></button>
+        <div className="top-actions">
+          <IconButton label="Сканировать QR" onClick={() => setScannerOpen(true)}>
+            <Camera size={21} />
+          </IconButton>
+          <button className="primary new-box-button" aria-label="Новый ящик" type="button" disabled={offline || loading} onClick={startNewBox}><Plus size={20} /><span>Новый ящик</span></button>
+        </div>
+      </header>
+
+      <nav className="tabs no-print" aria-label="Основная навигация">
+        <button aria-current={activeView === 'home' ? 'page' : undefined} className={activeView === 'home' ? 'active' : ''} type="button" onClick={() => navigate('home')}>
+          <Box size={18} /> Мои ящики
+        </button>
+        <button aria-current={activeView === 'box' ? 'page' : undefined} className={activeView === 'box' ? 'active' : ''} type="button" onClick={() => navigate('box')}>
+          <Box size={18} /> Ящик
+        </button>
+        <button aria-current={activeView === 'list' ? 'page' : undefined} className={activeView === 'list' ? 'active' : ''} type="button" onClick={() => navigate('list')}>
+          <List size={18} /> Список
+        </button>
+        <button aria-current={activeView === 'labels' ? 'page' : undefined} className={activeView === 'labels' ? 'active' : ''} type="button" onClick={() => navigate('labels')}>
+          <QrCode size={18} /> Наклейки
+        </button>
+        <button aria-current={activeView === 'print' ? 'page' : undefined} className={activeView === 'print' ? 'active' : ''} type="button" onClick={() => navigate('print')}>
+          <FileText size={18} /> Таблица
+        </button>
+      </nav>
+
+      <PwaControls offline={offline} editing={dirty} onReconnect={() => loadBoxes().catch(() => setMessage('Связь пока не восстановлена. Попробуйте позже.'))} />
+      {message && <div className="toast no-print" role="status"><span>{message}</span><IconButton label="Закрыть сообщение" onClick={() => setMessage('')}><X size={18} /></IconButton></div>}
+
+      <main id="workspace" tabIndex={-1}>
+      {activeView === 'notfound' && <section className="empty-state"><Package size={40} /><h1>Здесь пока ничего нет</h1><p>Проверьте адрес или вернитесь к своим ящикам.</p><button className="primary" onClick={() => navigate('home')}>К моим ящикам</button></section>}
+      {activeView === 'home' && (
+        <section className="home-screen no-print">
+          <div className="collection-intro"><div><h1>Всё на своём месте.</h1><p>Найдите нужную вещь, не открывая каждый ящик.</p></div><span className="collection-total"><strong>{boxes.length}</strong> ящиков <span>/</span> <strong>{boxes.reduce((count, box) => count + box.items.length, 0)}</strong> предметов</span></div>
+          <div className="find-toolbar"><label className="search-box home-search">
+            <Search size={20} />
+            <input aria-label="Поиск по вещам" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название, описание, владелец…" />
+            {query && <IconButton label="Очистить поиск" onClick={() => setQuery('')}><X size={16} /></IconButton>}
+          </label><button className="scan-cta" type="button" onClick={() => setScannerOpen(true)}><QrCode size={22} /> Сканировать QR</button></div>
+          <div className="section-heading"><h2>{query ? 'Результаты поиска' : 'Мои ящики'} <span className="count-badge">{filtered.length}</span></h2><button className="text-button" onClick={() => navigate('list')}>Весь список <ArrowUpRight size={16} /></button></div>
+          {loading ? <div className="collection-grid" role="status" aria-label="Загрузка ящиков">{[1, 2, 3].map((id) => <div className="card-skeleton" key={id}><span /><span /><span /></div>)}</div> : filtered.length ? <div className="collection-grid">{filtered.map((box) => <button className="storage-card" key={box.box_id} onClick={() => openBox(box.box_id, 'view')}><div className="card-photo"><ItemPhoto item={getPhotoItem(box)} boxId={box.box_id} variant="large" /><span className="box-number">№ {box.box_id}</span></div><div className="card-body"><div className="card-title"><h3>Ящик {box.box_id}</h3><ArrowUpRight size={18} /></div><p>{getItemTitles(box.items) || 'Пока без вещей'}</p><div className="card-meta"><span>{box.items.length} предм.</span>{box.items.some((item) => item.owner) && <span>{[...new Set(box.items.map((item) => item.owner).filter(Boolean))].join(', ')}</span>}</div></div></button>)}</div> : <div className="empty-state"><Package size={40} /><h2>{query ? 'Ничего не нашлось' : 'У каждой вещи будет своё место'}</h2><p>{query ? 'Попробуйте другое название, описание или имя владельца.' : 'Создайте первый ящик и добавьте вещи. Его можно будет открыть по QR на наклейке.'}</p><button className="secondary" disabled={offline} onClick={query ? () => setQuery('') : startNewBox}>{query ? 'Сбросить поиск' : 'Создать ящик'}</button></div>}
+          <div className="storage-tip"><QrCode size={22} /><p><strong>Наклейка — короткий путь к вещам.</strong><br />Сканируйте QR на ящике, чтобы посмотреть, что внутри.</p><button className="text-button" onClick={() => navigate('labels')}>Напечатать QR <ArrowUpRight size={16} /></button></div>
+        </section>
+      )}
+
+      {activeView === 'box' && (
+        <div className="workspace box-workspace">
+          <div className="box-heading no-print"><button className="text-button" onClick={() => navigate('home')}><ArrowLeft size={18} /> К ящикам</button><span className="muted">{boxMode === 'edit' ? 'Редактирование' : 'Содержимое ящика'}</span></div>
+          {boxLoading ? <div className="card-skeleton" role="status" aria-label="Загрузка ящика"><span /><span /></div> : boxError ? <div className="empty-state" role="alert"><h2>Ящик не загрузился</h2><p>{boxError}</p><button className="secondary" onClick={() => openBox(getInitialBoxId() || currentBox.box_id, 'view', false)}>Повторить</button></div> : boxMode === 'edit' ? (
+            <BoxEditor
+              box={currentBox}
+              onChange={(box) => setCurrentBox(normalizeClientBox(box))}
+              onSave={saveBox}
+              onDelete={deleteBox}
+              onCancel={() => { if (!dirty || window.confirm('Отменить несохранённые изменения?')) { setCurrentBox(JSON.parse(original)); setBoxMode('view') } }}
+              saving={saving}
+              missing={boxMissing}
+              offline={offline}
+              aiEnabled={aiEnabled}
+            />
+          ) : (
+            <BoxViewer box={currentBox} missing={boxMissing} offline={offline} onEdit={() => setBoxMode('edit')} />
+          )}
+          {!boxLoading && !boxError && <aside className="panel qr-panel no-print"><div className="panel-title"><QrCode size={20} /><h2>QR ящика {currentBox.box_id}</h2></div><QrLabel boxId={currentBox.box_id} /><a className="box-permalink" href={boxLink(currentBox.box_id)}>{`/box/${currentBox.box_id}`}</a><p className="muted">Ссылка на этот ящик всегда остаётся прежней.</p><button className="secondary" onClick={() => { setLabelRange({ from: currentBox.box_id, to: currentBox.box_id }); navigate('labels') }}><Printer size={18} /> Печать наклейки</button></aside>}
+        </div>
+      )}
+
+      {activeView === 'list' && (
+        <section className="panel list-panel no-print">
+          <label className="search-box">
+            <Search size={18} />
+            <input aria-label="Поиск по списку" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск вещи, категории, владельца, размера" />
+          </label>
+          <div className="box-list grid-list">
+            {filtered.map((box) => {
+              const photoItem = getPhotoItem(box)
+
+              return (
+                <button key={box.box_id} type="button" onClick={() => openBox(box.box_id, 'view')} className={`box-list-card${currentBox.box_id === box.box_id ? ' selected' : ''}`}>
+                  <ItemPhoto item={photoItem} boxId={box.box_id} variant="large" />
+                  <span className="box-list-content">
+                    <strong>Ящик {box.box_id}</strong>
+                    <span>{getItemTitles(box.items) || 'Пусто'}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          {!filtered.length && <p className="empty-state">{loading ? 'Загрузка списка…' : 'Ящиков по этому запросу нет.'}</p>}
+        </section>
+      )}
+
+      {activeView === 'labels' && (
+        <section className="print-surface">
+          <div className="print-toolbar no-print">
+            <div className="segmented-control" role="group" aria-label="Режим печати наклеек">
+              <button
+                className={labelSettings.mode === 'grid' ? 'active' : ''}
+                type="button"
+                onClick={() => setLabelSettings({ ...labelSettings, mode: 'grid' })}
+              >
+                Лист A4
+              </button>
+              <button
+                className={labelSettings.mode === 'mini' ? 'active' : ''}
+                type="button"
+                onClick={() => setLabelSettings({ ...labelSettings, mode: 'mini' })}
+              >
+                Мини-принтер
+              </button>
+            </div>
+            <label>С <input value={labelRange.from} inputMode="numeric" onChange={(event) => setLabelRange({ ...labelRange, from: event.target.value })} /></label>
+            <label>По <input value={labelRange.to} inputMode="numeric" onChange={(event) => setLabelRange({ ...labelRange, to: event.target.value })} /></label>
+            {labelSettings.mode !== 'mini' && (
+              <>
+                <label>Колонки <input value={labelSettings.columns} inputMode="numeric" onChange={(event) => setLabelSettings({ ...labelSettings, columns: event.target.value })} /></label>
+                <label>Строки <input value={labelSettings.rows} inputMode="numeric" onChange={(event) => setLabelSettings({ ...labelSettings, rows: event.target.value })} /></label>
+                <label>Ширина, мм <input value={labelSettings.width} inputMode="numeric" onChange={(event) => setLabelSettings({ ...labelSettings, width: event.target.value })} /></label>
+                <label>Высота, мм <input value={labelSettings.height} inputMode="numeric" onChange={(event) => setLabelSettings({ ...labelSettings, height: event.target.value })} /></label>
+                <label>Зазор, мм <input value={labelSettings.gap} inputMode="numeric" onChange={(event) => setLabelSettings({ ...labelSettings, gap: event.target.value })} /></label>
+                <label>QR, мм <input value={labelSettings.qrSize} inputMode="numeric" onChange={(event) => setLabelSettings({ ...labelSettings, qrSize: event.target.value })} /></label>
+              </>
+            )}
+            <button className="primary" type="button" onClick={() => window.print()}><Printer size={18} /> Печать</button>
+          </div>
+          <PrintableLabels from={labelRange.from} to={labelRange.to} settings={labelSettings} />
+        </section>
+      )}
+
+      {activeView === 'print' && (
+        <section className="print-surface">
+          <div className="print-toolbar no-print">
+            <button className="primary" type="button" onClick={() => window.print()}><Printer size={18} /> Печать A4</button>
+          </div>
+          <table className="inventory-table">
+            <thead>
+              <tr>
+                <th>Фото</th>
+                <th>Ящик</th>
+                <th>Предмет</th>
+                <th>Категория</th>
+                <th>Владелец</th>
+                <th>Размер</th>
+                <th>Описание</th>
+              </tr>
+            </thead>
+            <tbody>
+              {boxes.flatMap((box) => (box.items.length ? box.items : [{ ...emptyItem }]).map((item, index) => (
+                <tr key={`${box.box_id}-${index}`}>
+                  <td className="inventory-photo-cell"><ItemPhoto item={item} boxId={box.box_id} variant="table" /></td>
+                  <td>{box.box_id}</td>
+                  <td>{item.title}</td>
+                  <td>{item.category}</td>
+                  <td>{item.owner}</td>
+                  <td>{item.size}</td>
+                  <td>{item.details}</td>
+                </tr>
+              )))}
+            </tbody>
+          </table>
+        </section>
+      )}
+      </main>
+      <footer className="app-footer no-print"><span>Find My Thing</span><span>Демо-данные общие. Изменения видны всем посетителям.</span></footer>
+    </div>
+  )
+}
