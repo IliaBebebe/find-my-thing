@@ -8,6 +8,7 @@ import PwaControls from './PwaControls.jsx'
 import DescriptionAssistant from './DescriptionAssistant.jsx'
 import {
   Box,
+  BookOpen,
   Camera,
   Edit3,
   Eye,
@@ -16,6 +17,7 @@ import {
   ImageOff,
   List,
   Map as MapIcon,
+  MoreHorizontal,
   Plus,
   Printer,
   QrCode,
@@ -31,6 +33,7 @@ import {
 const emptyItem = { title: '', category: '', owner: '', size: '', details: '', photo: '' }
 const RoomMap = lazy(() => import('./map/RoomMap.jsx'))
 const LabelTools = lazy(() => import('./map/LabelTools.jsx'))
+const UserGuide = lazy(() => import('./UserGuide.jsx'))
 const emptyBox = { box_id: 1, items: [{ ...emptyItem }] }
 const defaultLabelSettings = {
   mode: 'grid',
@@ -41,6 +44,11 @@ const defaultLabelSettings = {
   gap: 4,
   qrSize: 30,
 }
+const secondaryTabs = [
+  { view: 'box', name: 'Ящик', Icon: Box },
+  { view: 'list', name: 'Список', Icon: List },
+  { view: 'print', name: 'Таблица', Icon: FileText },
+]
 
 function clampNumber(value, fallback, min, max) {
   const number = Number(value)
@@ -549,6 +557,7 @@ export default function App() {
   const [missingStatus, setMissingStatus] = useState('')
   const openSequence = useRef(0)
   const boxSaveAttempt = useRef(null)
+  const moreTabs = useRef(null)
   const dirty = (boxMode === 'edit' && JSON.stringify(currentBox) !== original) || mapDirty
 
   const filtered = useMemo(() => {
@@ -619,7 +628,8 @@ export default function App() {
 
   function readRoute() {
     const number = parseLocationId(window.location.pathname)
-    const box = number ? null : getInitialBoxId()
+    const help = /^\/help\/?$/.test(window.location.pathname)
+    const box = number || help ? null : getInitialBoxId()
     if (box) { openBox(box, 'view', false); return }
     openSequence.current++
     setBoxMode('view')
@@ -628,6 +638,8 @@ export default function App() {
       setActiveView('map')
       if (mapDirty) setMapInstance((value) => value + 1)
       setMapJump(number ? { number } : null)
+    } else if (help) {
+      setActiveView('help')
     } else {
       setActiveView(['/', '/index.html'].includes(window.location.pathname) ? window.history.state?.view || 'home' : 'notfound')
     }
@@ -676,8 +688,13 @@ export default function App() {
   }, [dirty, activeView, currentBox.box_id, mapJump, mapSupported])
 
   function navigate(view, { number, labels, sticker } = {}) {
-    if (view === activeView && !number && !labels) return
+    const guideAnchor = view === 'help' && Boolean(window.location.hash)
+    if (view === activeView && !number && !labels && !guideAnchor) {
+      if (moreTabs.current) moreTabs.current.open = false
+      return
+    }
     if (dirty && !window.confirm('Есть несохранённые изменения. Выйти без сохранения?')) return
+    if (moreTabs.current) moreTabs.current.open = false
     if (view === 'box') { openBox(currentBox.box_id || 1, 'view', false); window.history.pushState({ view }, '', `/box/${currentBox.box_id || 1}`); return }
     openSequence.current++
     setMapDirty(false)
@@ -691,7 +708,9 @@ export default function App() {
       setLabelEntries([])
       setLabelSelection(labels || null)
     }
-    window.history.pushState({ view }, '', view === 'map' ? (number ? `/loc/${number}` : '/map') : '/')
+    const path = view === 'map' ? (number ? `/loc/${number}` : '/map') : view === 'help' ? '/help' : '/'
+    window.history.pushState({ view }, '', path)
+    if (activeView === 'help') window.scrollTo(0, 0)
   }
 
   async function saveBox() {
@@ -754,7 +773,16 @@ export default function App() {
     setBoxMode('edit')
     setActiveView('box')
     window.history.pushState({ view: 'home' }, '', box.box_id ? `/box/${box.box_id}` : '/')
+    if (activeView === 'help') window.scrollTo(0, 0)
   }
+
+  const navButton = (view, name, Icon, utility = false) => (
+    <button key={view} aria-current={activeView === view ? 'page' : undefined}
+      className={`${activeView === view ? 'active' : ''}${utility ? ' tab-utility' : ''}`}
+      type="button" onClick={() => navigate(view)}>
+      <Icon size={18} aria-hidden="true" /> {name}
+    </button>
+  )
 
   return (
     <div className="app-shell">
@@ -781,30 +809,41 @@ export default function App() {
       </header>
 
       <nav className="tabs no-print" aria-label="Основная навигация">
-        <button aria-current={activeView === 'home' ? 'page' : undefined} className={activeView === 'home' ? 'active' : ''} type="button" onClick={() => navigate('home')}>
-          <Box size={18} /> Мои ящики
-        </button>
-        <button aria-current={activeView === 'box' ? 'page' : undefined} className={activeView === 'box' ? 'active' : ''} type="button" onClick={() => navigate('box')}>
-          <Box size={18} /> Ящик
-        </button>
-        {mapSupported && <button aria-current={activeView === 'map' ? 'page' : undefined} className={activeView === 'map' ? 'active' : ''} type="button" onClick={() => navigate('map')}>
-          <MapIcon size={18} /> Карта
-        </button>}
-        <button aria-current={activeView === 'list' ? 'page' : undefined} className={activeView === 'list' ? 'active' : ''} type="button" onClick={() => navigate('list')}>
-          <List size={18} /> Список
-        </button>
-        <button aria-current={activeView === 'labels' ? 'page' : undefined} className={activeView === 'labels' ? 'active' : ''} type="button" onClick={() => navigate('labels')}>
-          <QrCode size={18} /> Наклейки
-        </button>
-        <button aria-current={activeView === 'print' ? 'page' : undefined} className={activeView === 'print' ? 'active' : ''} type="button" onClick={() => navigate('print')}>
-          <FileText size={18} /> Таблица
-        </button>
+        {navButton('home', 'Мои ящики', Box)}
+        {navButton('box', 'Ящик', Box, true)}
+        {mapSupported && navButton('map', 'Карта', MapIcon)}
+        {navButton('list', 'Список', List, true)}
+        {navButton('labels', 'Наклейки', QrCode)}
+        {navButton('print', 'Таблица', FileText, true)}
+        <a href="/help" aria-label="Инструкция" className={activeView === 'help' ? 'active' : ''} aria-current={activeView === 'help' ? 'page' : undefined}
+          target={dirty ? '_blank' : undefined} rel={dirty ? 'noopener' : undefined} title={dirty ? 'Инструкция откроется в новой вкладке, чтобы сохранить черновик' : undefined} onClick={(event) => {
+          if (dirty || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented) return
+          event.preventDefault()
+          navigate('help')
+        }}><BookOpen size={18} aria-hidden="true" /><span>Инструк&shy;ция</span></a>
+        <details ref={moreTabs} className="mobile-tabs-more" onBlur={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+        }} onKeyDown={(event) => {
+          if (event.key === 'Escape' && event.currentTarget.open) {
+            event.preventDefault()
+            event.currentTarget.open = false
+            event.currentTarget.querySelector('summary')?.focus()
+          }
+        }}>
+          <summary className={secondaryTabs.some(({ view }) => view === activeView) ? 'active' : ''}><MoreHorizontal size={18} aria-hidden="true" /> Ещё</summary>
+          <div className="mobile-tabs-menu">
+            {secondaryTabs.map(({ view, name, Icon }) => navButton(view, name, Icon))}
+          </div>
+        </details>
       </nav>
 
       <PwaControls offline={offline} editing={dirty} onReconnect={() => loadBoxes().catch(() => setMessage('Связь пока не восстановлена. Попробуйте позже.'))} />
       {message && <div className="toast no-print" role="status"><span>{message}</span><IconButton label="Закрыть сообщение" onClick={() => setMessage('')}><X size={18} /></IconButton></div>}
 
       <main id="workspace" tabIndex={-1}>
+      {activeView === 'help' && <Suspense fallback={<p role="status">Загружаем инструкцию…</p>}>
+        <UserGuide mapSupported={mapSupported} offline={offline || loading} onOpen={navigate} onNewBox={startNewBox} onScan={() => setScannerOpen(true)} />
+      </Suspense>}
       {activeView === 'map' && <Suspense fallback={<p role="status">Загружаем карту…</p>}>
         <RoomMap key={mapInstance} jump={mapJump} onDirty={setMapDirty} onOpenBox={(number) => openBox(number)} onLabels={(labels) => navigate('labels', { labels })} fileToPhoto={fileToPhoto} onInventoryChange={() => loadBoxes().catch(() => {})} />
       </Suspense>}
@@ -925,7 +964,7 @@ export default function App() {
           <div className="print-toolbar no-print">
             <button className="primary" type="button" onClick={() => window.print()}><Printer size={18} /> Печать A4</button>
           </div>
-          <table className="inventory-table">
+          <div className="inventory-table-scroll" role="region" aria-label="Таблица вещей" tabIndex={0}><table className="inventory-table">
             <thead>
               <tr>
                 <th>Фото</th>
@@ -950,7 +989,7 @@ export default function App() {
                 </tr>
               )))}
             </tbody>
-          </table>
+          </table></div>
         </section>
       )}
       </main>

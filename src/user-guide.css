@@ -1,0 +1,32 @@
+.user-guide { max-width: 1032px; margin-inline: auto; min-width: 0; }
+.guide-intro { margin-bottom: 24px; }
+.guide-intro p { margin: 8px 0 0; color: var(--muted); }
+.guide-intro h1:focus { outline: none; }
+.guide-start { padding: clamp(16px, 3vw, 24px); margin-bottom: 24px; border: 1px solid #c8d8e9; border-radius: 12px; background: #eaf1f9; }
+.guide-start p { margin: 8px 0; max-width: 66ch; }
+.guide-address { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; color: #234e78; font-size: 14px; font-weight: 700; }
+.guide-address span + span::before { content: '→'; margin-right: 6px; }
+.guide-action { margin-top: 6px; }
+.guide-layout { display: grid; grid-template-columns: minmax(170px, 215px) minmax(0, 1fr); align-items: start; gap: 16px; }
+.guide-contents { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; position: sticky; top: 16px; }
+.guide-contents h2 { font-size: 16px; line-height: 24px; margin: 0 6px 6px; }
+.guide-contents ul { list-style: none; padding: 0; margin: 0; }
+.guide-contents a { display: flex; align-items: center; min-height: 44px; padding: 6px; border-radius: 6px; font-size: 14px; font-weight: 600; line-height: 18px; }
+.guide-contents a:hover { background: #eaf1f9; }
+.guide-steps { min-width: 0; padding: 0 clamp(16px, 3vw, 28px); border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.guide-section { padding-block: 20px; scroll-margin-top: 20px; }
+.guide-section + .guide-section { border-top: 1px solid var(--line); }
+.guide-section h2 { margin-bottom: 10px; text-wrap: pretty; }
+.guide-section :is(ol, p) { margin: 8px 0; max-width: 67ch; line-height: 1.65; }
+.guide-section ol { padding-inline-start: 22px; list-style: decimal; }
+.guide-section li + li { margin-top: 6px; }
+.guide-section li::marker { color: var(--blue); font-weight: 700; }
+.guide-section p a { text-decoration: underline; text-underline-offset: 3px; }
+.guide-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 720px) {
+  .guide-layout { grid-template-columns: minmax(0, 1fr); }
+  .guide-contents { position: static; }
+  .guide-contents ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 10px; }
+  .guide-start, .guide-intro { margin-bottom: 16px; }
+  .guide-section { scroll-margin-top: 12px; }
+}

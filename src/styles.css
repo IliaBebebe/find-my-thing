@@ -1,7 +1,7 @@
 @import "tailwindcss";
 :root { font-family: Manrope, system-ui, sans-serif; color: #233348; background: #f3f6fa; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; --ink: #233348; --muted: #637287; --blue: #234e78; --line: #dce3ec; --surface: #fff; }
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; }
+body { margin: 0; }
 html { scroll-padding-bottom: 112px; }
 input, textarea, button { scroll-margin-block: 96px; }
 button, input, textarea { font: inherit; }
@@ -25,9 +25,10 @@ a { color: var(--blue); }
 .brand { background: transparent; border: 0; padding: 0; display: flex; align-items: center; gap: 12px; text-align: left; color: var(--ink); font-size: 20px; line-height: 28px; font-weight: 700; letter-spacing: -.03em; }
 .brand-mark { width: 48px; height: 48px; background: var(--blue); color: white; display: grid; place-items: center; border-radius: 12px; }
 .top-actions, .actions, .panel-title, .print-toolbar { display: flex; align-items: center; gap: 12px; }
-.tabs { display: flex; align-items: center; gap: 8px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 16px; margin-bottom: 32px; width: fit-content; }
-.tabs button { display: flex; align-items: center; justify-content: center; gap: 8px; background: transparent; border: 0; border-radius: 8px; padding: 12px 24px; color: var(--muted); font-size: 14px; line-height: 20px; font-weight: 600; min-height: 48px; white-space: nowrap; }
-.tabs button.active { background: #eaf1f9; color: #214f7c; }
+.tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 16px; margin-bottom: 32px; width: fit-content; }
+.tabs :is(button, a, summary) { display: flex; align-items: center; justify-content: center; gap: 8px; background: transparent; border: 0; border-radius: 8px; padding: 12px 24px; color: var(--muted); font-size: 14px; line-height: 20px; font-weight: 600; min-height: 48px; white-space: nowrap; text-decoration: none; }
+.tabs .active { background: #eaf1f9; color: #214f7c; }
+.mobile-tabs-more { display: none; }
 .primary, .secondary, .danger, .icon-button, .ai-button, .scan-cta, .install-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; min-height: 48px; padding: 8px 12px; font-size: 16px; line-height: 24px; font-weight: 600; }
 .primary, .scan-cta { color: #fff; background: var(--blue); border-color: var(--blue); }
 .secondary, .icon-button { background: #fff; color: var(--ink); }
@@ -88,6 +89,7 @@ textarea { resize: vertical; }
 .qr-label.compact span { font-size: 20px; line-height: 28px; min-width: 32px; height: 32px; }
 .box-permalink { font-size: 14px; line-height: 20px; }
 .view-list { display: grid; gap: 16px; margin-bottom: 24px; }
+.viewer-panel .actions { flex-wrap: wrap; }
 .view-item { padding: 24px; border: 1px solid var(--line); border-radius: 12px; }
 .view-item > strong { display: block; font-size: 18px; line-height: 28px; margin-bottom: 16px; }
 .view-item dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0; }
@@ -164,7 +166,7 @@ textarea { resize: vertical; }
 .scan-error { position: absolute; top: 65%; left: 16px; right: 16px; padding: 12px; text-align: center; border-radius: 8px; background: #fff2ef; color: #a13c2a; font-size: 12px; line-height: 16px; }
 .scanner-manual { position: absolute; bottom: max(24px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); width: min(100% - 32px, 400px); display: grid; gap: 8px; font-size: 14px; line-height: 20px; }
 .scanner-manual > div { display: flex; gap: 8px; }
-@media (max-width: 1000px) { .collection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } .box-workspace { grid-template-columns: minmax(0, 1fr) 260px; } .tabs button { padding: 8px 16px; } .qr-panel { padding: 16px; } }
+@media (max-width: 1000px) { .collection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } .box-workspace { grid-template-columns: minmax(0, 1fr) 260px; } .tabs :is(button, a) { padding: 8px 16px; } .qr-panel { padding: 16px; } }
 @media (max-width: 720px) {
   .app-shell { padding: max(16px, env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom)); }
   .topbar { margin-bottom: 24px; }
@@ -175,7 +177,12 @@ textarea { resize: vertical; }
   .top-actions { gap: 8px; }
   .top-actions .icon-button { height: 40px; min-height: 40px; width: 40px; }
   .tabs { position: fixed; bottom: 0; left: 0; right: 0; width: 100%; max-width: none; border-radius: 16px 16px 0 0; padding: 8px 4px max(8px, env(safe-area-inset-bottom)); margin: 0; z-index: 20; background: #fffffff5; backdrop-filter: blur(16px); display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 2px; }
-  .tabs button { flex-direction: column; padding: 8px 2px; gap: 4px; min-height: 48px; font-size: 11px; line-height: 14px; white-space: normal; text-align: center; }
+  .tabs > :is(button, a), .mobile-tabs-more summary { flex-direction: column; padding: 8px 2px; gap: 4px; min-height: 64px; font-size: 11px; line-height: 14px; white-space: normal; text-align: center; }
+  .tabs > .tab-utility { display: none; }
+  .mobile-tabs-more { display: block; min-width: 0; }
+  .mobile-tabs-more summary { cursor: pointer; }
+  .mobile-tabs-menu { position: absolute; right: 8px; bottom: calc(100% + 6px); width: min(224px, calc(100vw - 16px)); padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: white; box-shadow: 0 8px 24px #23334820; }
+  .mobile-tabs-menu button { justify-content: flex-start; width: 100%; }
   h1 { font-size: 30px; line-height: 36px; }
   .home-screen { padding-top: 8px; }
   .collection-intro { display: grid; gap: 16px; margin-bottom: 24px; }
@@ -297,6 +304,7 @@ textarea { resize: vertical; }
   border-collapse: collapse;
   width: 100%;
 }
+.inventory-table-scroll { overflow-x: auto; }
 
 .inventory-table th,
 .inventory-table td {
@@ -350,6 +358,7 @@ textarea { resize: vertical; }
     display: block;
     overflow: visible;
   }
+  .inventory-table-scroll { overflow: visible; }
 
   .label-page {
     break-after: page;
