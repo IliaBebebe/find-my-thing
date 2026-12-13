@@ -14,7 +14,7 @@ export function sceneIndex(model) {
   return records
 }
 
-export function scenePlacement(model, id, index = sceneIndex(model), visited = new Set()) {
+export function scenePlacement(model, id, index = sceneIndex(model), opened = new Set(), visited = new Set()) {
   const object = index.get(id)
   if (!object || visited.has(id)) return null
   visited.add(id)
@@ -25,12 +25,12 @@ export function scenePlacement(model, id, index = sceneIndex(model), visited = n
   if (object.kind === 'boxes') {
     const anchor = (model.furniture || []).find((furniture) => furniture.boxId === id)
     if (anchor) {
-      const placement = scenePlacement(model, anchor.id, index, visited)
+      const placement = scenePlacement(model, anchor.id, index, opened, visited)
       return placement ? { ...placement, ...object, x: placement.x, y: placement.y, z: placement.z, floorId: placement.floorId, furnitureId: anchor.id } : null
     }
   }
   const parentId = object.parentId || object.placeId || object.targetId || object.boxId || object.target?.id || object.placement?.targetId
-  const parent = scenePlacement(model, parentId, index, visited)
+  const parent = scenePlacement(model, parentId, index, opened, visited)
   if (!parent) return null
   if (object.kind === 'items') return { ...parent, objectId: id }
   const isBox = object.kind === 'boxes'
@@ -38,7 +38,7 @@ export function scenePlacement(model, id, index = sceneIndex(model), visited = n
   const height = isBox ? (parent.type === 'shelf' ? 25 : Math.min(25, parent.height || 25)) : object.height
   const depth = isBox ? Math.min(28, parent.depth * 0.8) : object.depth
   const localX = isBox ? 0 : -parent.width / 2 + (object.x || 0) + width / 2
-  const localZ = isBox ? 0 : -parent.depth / 2 + (object.z || 0) + depth / 2
+  const localZ = (isBox ? 0 : -parent.depth / 2 + (object.z || 0) + depth / 2) + (object.type === 'drawer' && opened.has(parent.furnitureId) ? depth * 0.3 : 0)
   const offset = rotatePoint(localX, localZ, parent.rotation)
   return {
     ...object, x: parent.x + offset.x, y: parent.y + (isBox ? (parent.type === 'shelf' ? parent.height : 0) : object.y || 0),
@@ -61,17 +61,27 @@ export function floorBounds(model, floorId) {
 export function labelPoint(placement, marker) {
   const face = marker?.face || 'front'
   const height = placement.type === 'shelf' ? placement.height / 2 : placement.height * 0.65
-  let x = marker?.x ?? (placement.type === 'section' ? -placement.width / 2 + 1 : 0)
-  let y = marker?.y ?? height
-  let z = marker?.z ?? placement.depth / 2
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
+  let x = clamp(marker?.x ?? (placement.type === 'section' ? -placement.width / 2 + 1 : 0), -placement.width / 2, placement.width / 2)
+  let y = clamp(marker?.y ?? height, 0, placement.height)
+  let z = clamp(marker?.z ?? placement.depth / 2, -placement.depth / 2, placement.depth / 2)
   if (face === 'left' || face === 'right') {
     x = (face === 'left' ? -1 : 1) * (placement.width / 2 + 1)
-    z = 0
+    z = clamp(marker?.z ?? 0, -placement.depth / 2, placement.depth / 2)
   }
   if (face === 'back') z = -placement.depth / 2 - 1
-  if (face === 'top') { y = placement.height + 1; z = 0 }
+  if (face === 'top') { y = placement.height + 1; z = clamp(marker?.z ?? 0, -placement.depth / 2, placement.depth / 2) }
+  if (face === 'bottom') { y = -1; z = clamp(marker?.z ?? 0, -placement.depth / 2, placement.depth / 2) }
   const offset = rotatePoint(x, z, placement.rotation)
   return { x: placement.x + offset.x, y: placement.y + y, z: placement.z + offset.z }
+}
+
+export function labelRotations(placement, face = 'front') {
+  return {
+    object: [0, (placement.rotation || 0) * Math.PI / 180, 0],
+    face: face === 'top' || face === 'bottom' ? [(face === 'top' ? -1 : 1) * Math.PI / 2, 0, 0]
+      : [0, ({ left: -Math.PI / 2, right: Math.PI / 2, back: Math.PI }[face] || 0), 0],
+  }
 }
 
 export function furnitureParts(furniture, children, open) {
@@ -109,22 +119,24 @@ export function furnitureParts(furniture, children, open) {
       const shift = open ? place.depth * 0.3 : 0
       add([x, y + place.height / 2, z + shift], [place.width, place.height, place.depth], place.id)
       add([x, y + place.height / 2, z + place.depth / 2 + shift + 2.5], [Math.min(14, place.width / 3), 2.5, 3.5], place.id, 'handle')
-    } else add([x, y + place.height / 2, z], [place.width, Math.max(1.8, place.height), place.depth], place.id)
+    } else add([x, y + place.height / 2, z], [place.width, place.height, place.depth], place.id)
   }
   add([0, 2.5, d / 2 + 8], [Math.min(20, w / 3), 2.5, 7], furniture.id, 'front')
   return parts
 }
 
-export function focusView(focus) {
-  const distance = Math.max(110, focus.width * 2, focus.height * 1.9)
+export function focusView(focus, aspect = 1, fov = 45) {
+  // Fit both axes: portrait screens need more distance to show a wide cabinet.
+  const tangent = Math.tan(fov * Math.PI / 360)
+  const distance = Math.max(110, (focus.height + 24) / (2 * tangent), (focus.width + 24) / (2 * tangent * Math.max(0.1, aspect))) * 1.25 + focus.depth / 2
   const offset = rotatePoint(distance * 0.18, distance, focus.rotation)
   const target = { x: focus.x, y: focus.y + focus.height / 2, z: focus.z }
   return { target, position: { x: target.x + offset.x, y: target.y + distance * 0.32, z: target.z + offset.z } }
 }
 
-export function focusOccluders(model, floorId, focus) {
+export function focusOccluders(model, floorId, focus, aspect = 1, fov = 45) {
   if (!focus) return new Set()
-  const { position, target } = focusView(focus)
+  const { position, target } = focusView(focus, aspect, fov)
   const rooms = new Set((model.rooms || []).filter((room) => room.floorId === floorId).map((room) => room.id))
   const result = new Set()
   for (const furniture of model.furniture || []) {

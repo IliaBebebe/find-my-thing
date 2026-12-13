@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { addRoom, createFurniture, furnitureFootprint, MATERIALS, newId, pointInPolygon, PRESETS, roomPoints, snapFurnitureToWall, validateMap, wallPoints } from '../../shared/room-map.js'
-import { sceneIndex, scenePlacement } from './scene-model.js'
+import { labelPoint, sceneIndex, scenePlacement } from './scene-model.js'
+import { inventoryTitle } from '../inventory.js'
+import { rectanglePoints } from './plan-model.js'
+import CabinetFront from './CabinetFront.jsx'
 import './plan.css'
 
 const TOOLS = [['select', 'Выбрать'], ['rectangle', 'Комната'], ['polygon', 'Контур'], ['door', 'Дверь'], ['window', 'Окно'], ['stairs', 'Лестница']]
@@ -42,33 +45,13 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
   const placementIndex = useMemo(() => sceneIndex(visibleModel), [visibleModel])
   const problems = useMemo(() => validateMap(visibleModel), [visibleModel])
   const issueIds = new Set(problems.map((e) => e.objectId))
-  const focused = targetId || selectedId || focusId
+  const focused = targetId || selectedId
   const targetPlacement = scenePlacement(visibleModel, focused, placementIndex)
-  const focusedFurniture = furniture.find((f) => {
-    if (targetPlacement?.furnitureId === f.id) return true
-    let node = visibleModel.places.find((p) => p.id === focused)
-    const visited = new Set()
-    while (node && !visited.has(node.id)) {
-      visited.add(node.id)
-      if (node.parentId === f.id) return true
-      node = visibleModel.places.find((p) => p.id === node.parentId)
-    }
-    return f.id === focused
-  })
-  const focusedPlace = visibleModel.places.find((p) => p.id === focused)
-  let placeOffset = null
-  if (focusedPlace && focusedFurniture) {
-    placeOffset = { x: focusedPlace.x, z: focusedPlace.z }
-    let parent = visibleModel.places.find((p) => p.id === focusedPlace.parentId)
-    const visited = new Set([focusedPlace.id])
-    while (parent && !visited.has(parent.id)) {
-      visited.add(parent.id)
-      placeOffset.x += parent.x
-      placeOffset.z += parent.z
-      parent = visibleModel.places.find((p) => p.id === parent.parentId)
-    }
-  }
-  const placedBoxes = (visibleModel.boxes || []).map((box) => scenePlacement(visibleModel, box.id, placementIndex)).filter((box) => box?.floorId === floorId && !visibleModel.furniture.some((f) => f.boxId === box.id))
+  const focusedFurniture = furniture.find((f) => f.id === targetPlacement?.furnitureId)
+  const inside = focusedFurniture && focusedFurniture.id !== focused && !focusedFurniture.boxId
+  const sticker = marker?.sticker && marker.type !== 'item'
+  const markerPoint = targetPlacement && labelPoint(targetPlacement, marker)
+  const targetText = marker?.number ? `${sticker ? 'QR ' : ''}№${marker.number}` : inside ? inventoryTitle(targetPlacement) : ''
   const extent = [...model.vertices.filter((v) => v.floorId === floorId), ...model.furniture.filter((f) => model.rooms.some((r) => r.id === f.roomId && r.floorId === floorId)).flatMap(furnitureFootprint)]
   const minX = Math.min(-50, ...extent.map((p) => p.x - 80))
   const minZ = Math.min(-50, ...extent.map((p) => p.z - 80))
@@ -89,6 +72,8 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
     setLocalTool(nextTool)
     onToolChange?.(nextTool)
     setDraftPoints([])
+    setHoverPoint(null)
+    suppressClick.current = false
     setMessage('')
   }
 
@@ -109,6 +94,10 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
 
   function commitRoom(points) {
     try {
+      if (new Set(points.map((point) => `${point.x},${point.z}`)).size !== points.length) {
+        setMessage('Углы совпадают. Уберите последнюю точку или выберите другое место.')
+        return
+      }
       const next = addRoom(model, floorId, points, `Комната ${rooms.length + 1}`)
       onChange(next)
       onSelect(next.rooms.at(-1).id)
@@ -130,10 +119,11 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
     setCursor(point)
     if (activeTool === 'rectangle') {
       if (!draftPoints.length) setDraftPoints([point])
-      else if (point.x !== draftPoints[0].x && point.z !== draftPoints[0].z) commitRoom([draftPoints[0], { x: point.x, z: draftPoints[0].z }, point, { x: draftPoints[0].x, z: point.z }])
+      else if (point.x !== draftPoints[0].x && point.z !== draftPoints[0].z) commitRoom(rectanglePoints(draftPoints[0], point))
+      else setMessage('Сместитесь по обеим осям, чтобы задать ширину и длину комнаты.')
     } else if (activeTool === 'polygon') {
       if (draftPoints.length >= 3 && Math.hypot(point.x - draftPoints[0].x, point.z - draftPoints[0].z) < 16) commitRoom(draftPoints)
-      else setDraftPoints([...draftPoints, point])
+      else if (!draftPoints.some((other) => point.x === other.x && point.z === other.z)) setDraftPoints([...draftPoints, point])
     } else if (activeTool === 'furniture') placeFurniture(point)
     else if (activeTool === 'stairs') {
       const destination = model.floors.find((f) => f.id !== floorId)
@@ -160,7 +150,8 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
     const length = Math.hypot(b.x - a.x, b.z - a.z)
     const width = activeTool === 'door' ? 90 : 120
     const along = ((point.x - a.x) * (b.x - a.x) + (point.z - a.z) * (b.z - a.z)) / length
-    commitOpening(wall, Math.max(0, Math.round(along - width / 2)))
+    if (length < width) { setMessage(`Для этого проёма нужна стена длиной от ${width} см.`); return }
+    commitOpening(wall, Math.min(Math.floor(length - width), Math.max(0, Math.round(along - width / 2))))
   }
 
   function startDrag(event, kind, object) {
@@ -178,7 +169,7 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
     const drag = dragRef.current
     if (!drag) return
     const dx = point.x - drag.origin.x, dz = point.z - drag.origin.z
-    if (!dx && !dz) return
+    if (!dx && !dz) { drag.changed = false; setPreview(null); return }
     const next = structuredClone(drag.model)
     if (drag.kind === 'furniture') {
       const object = next.furniture.find((f) => f.id === drag.id)
@@ -201,9 +192,9 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
       const start = rectangleRef.current
       rectangleRef.current = null
       const end = pointFromEvent(event)
-      suppressClick.current = true
       if (svgRef.current.hasPointerCapture(event.pointerId)) svgRef.current.releasePointerCapture(event.pointerId)
-      if (end.x !== start.x && end.z !== start.z) commitRoom([start, { x: end.x, z: start.z }, end, { x: start.x, z: end.z }])
+      if (end.x !== start.x && end.z !== start.z) commitRoom(rectanglePoints(start, end))
+      suppressClick.current = true
       return
     }
     const drag = dragRef.current
@@ -219,7 +210,9 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
     if (deltas[event.key]) {
       event.preventDefault()
       const [x, z] = deltas[event.key]
-      setCursor({ x: cursor.x + x, z: cursor.z + z })
+      const next = { x: cursor.x + x, z: cursor.z + z }
+      setCursor(next)
+      setHoverPoint(next)
     }
     if (event.key === 'Enter' && activeTool !== 'select') { event.preventDefault(); actAt(cursor) }
   }
@@ -239,7 +232,14 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
     const wall = walls.find((w) => w.id === (e.wallId || e))
     return wall ? [wall.startVertexId, wall.endVertexId] : []
   }) : selectedWall ? [selectedWall.startVertexId, selectedWall.endVertexId] : [selectedId])
-  const temporary = draftPoints.length ? (activeTool === 'rectangle' && hoverPoint ? [draftPoints[0], { x: hoverPoint.x, z: draftPoints[0].z }, hoverPoint, { x: draftPoints[0].x, z: hoverPoint.z }] : [...draftPoints, ...(hoverPoint ? [hoverPoint] : [])]) : []
+  const temporary = draftPoints.length ? (activeTool === 'rectangle' && hoverPoint ? rectanglePoints(draftPoints[0], hoverPoint) : [...draftPoints, ...(hoverPoint ? [hoverPoint] : [])]) : []
+  const instruction = {
+    rectangle: 'Отметьте два противоположных угла комнаты или протяните от одного к другому.',
+    polygon: 'Отметьте углы по порядку. Чтобы закончить, нажмите на первый угол.',
+    door: 'Нажмите на стену, чтобы добавить дверь.', window: 'Нажмите на стену, чтобы добавить окно.',
+    furniture: `${PRESETS.find((preset) => preset.id === activePreset)?.name}. Нажмите на место внутри комнаты.`,
+    stairs: 'Укажите вход лестницы. Этаж и точку выхода можно изменить в карточке.',
+  }[activeTool]
 
   return <div className="map-plan">
     {editing && <>
@@ -249,7 +249,7 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
       </div>
       <details className="plan-catalog">
         <summary>Добавить мебель</summary>
-        <div className="plan-presets">{PRESETS.map((preset) => <button type="button" key={preset.id} draggable onDragStart={(event) => event.dataTransfer.setData('application/find-my-thing-preset', preset.id)} className={`plan-preset ${activeTool === 'furniture' && activePreset === preset.id ? 'selected' : ''}`} onClick={() => { setLocalPreset(preset.id); onPresetChange?.(preset.id); chooseTool('furniture') }}>
+        <div className="plan-presets">{PRESETS.map((preset) => <button type="button" key={preset.id} draggable onDragStart={(event) => event.dataTransfer.setData('application/find-my-thing-preset', preset.id)} className={`plan-preset ${activeTool === 'furniture' && activePreset === preset.id ? 'selected' : ''}`} onClick={(event) => { setLocalPreset(preset.id); onPresetChange?.(preset.id); chooseTool('furniture'); event.currentTarget.closest('details').open = false; svgRef.current.focus() }}>
           <svg viewBox="0 0 100 65" aria-hidden="true"><rect x="12" y="8" width="76" height="50" rx="2" /><path d="M12 52h76" />{preset.sections === 2 && <path d="M50 8v44" />}{preset.drawers ? <path d="M12 25h76M12 41h76M46 17h8M46 33h8M46 49h8" /> : <path d="M45 31h10" />}</svg>
           <strong>{preset.name}</strong><span>{preset.width} × {preset.depth} × {preset.height} см</span><span>{preset.description}</span>
         </button>)}</div>
@@ -262,23 +262,16 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
         <label>Отступ от начала стены, см<input type="number" min="0" step="1" required value={openingOffset} onChange={(event) => setOpeningOffset(Number(event.target.value))} /></label>
         <button className="secondary" type="submit" disabled={!chosenOpeningWall}>Добавить {activeTool === 'door' ? 'дверь' : 'окно'}</button>
       </form>}
-      {selectedFurniture && activeTool === 'select' && <form className="plan-placement-fields" onSubmit={(event) => {
-        event.preventDefault()
-        if (!chosenSnapWall) return
-        try {
-          const snapped = snapFurnitureToWall(model, selectedFurniture, chosenSnapWall.id)
-          onChange({ ...model, furniture: model.furniture.map((object) => object.id === selectedFurniture.id ? snapped : object) })
-          setMessage('Мебель развёрнута фасадом в комнату и установлена у стены')
-        } catch (error) { setMessage(error.message) }
-      }}>
-        <label>Стена для мебели<select aria-label="Стена для мебели" value={chosenSnapWall?.id || ''} onChange={(event) => setSnapWallId(event.target.value)}>{furnitureWalls.map((wall, index) => <option key={wall.id} value={wall.id}>{wallLabel(wall, index)}</option>)}</select></label>
-        <button className="secondary" type="submit" disabled={!chosenSnapWall}>Привязать к стене</button>
-      </form>}
+      {instruction && <div className="plan-instruction">
+        <p role="status">{instruction}</p>
+        <button type="button" className="text-button" onClick={() => chooseTool('select')}>Отмена</button>
+      </div>}
     </>}
     <div className="plan-canvas-wrap">
       <svg ref={svgRef} className={`plan-canvas ${editing ? 'is-editing' : ''}`} viewBox={`${centerX - viewWidth / 2} ${centerZ - viewDepth / 2} ${viewWidth} ${viewDepth}`} tabIndex="0" role="group" aria-label="План этажа. Стрелки перемещают курсор на 10 сантиметров, Enter размещает выбранный объект" onKeyDown={keyboard}
         onPointerDown={(event) => {
-          if (activeTool !== 'rectangle' || draftPoints.length || !(event.target === event.currentTarget || event.target.dataset.background)) return
+          suppressClick.current = false
+          if (activeTool !== 'rectangle' || draftPoints.length) return
           const point = pointFromEvent(event)
           rectangleRef.current = point
           setDraftPoints([point])
@@ -288,12 +281,18 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
         onPointerMove={movePointer} onPointerUp={endDrag} onPointerCancel={() => { dragRef.current = null; rectangleRef.current = null; setPreview(null); setDraftPoints([]) }}
         onClick={(event) => { if (suppressClick.current) { suppressClick.current = false; return } if (event.target === event.currentTarget || event.target.dataset.background) actAt(pointFromEvent(event)) }}
         onDragOver={(event) => { if (editing) event.preventDefault() }} onDrop={(event) => { event.preventDefault(); if (editing) { const preset = event.dataTransfer.getData('application/find-my-thing-preset'); if (PRESETS.some((p) => p.id === preset)) placeFurniture(pointFromEvent(event), preset) } }}>
-        <defs><pattern id="map-plan-grid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0H0V10" fill="none" stroke="#d7e2ee" strokeWidth=".5" /></pattern></defs>
-        <rect data-background="true" x={centerX - viewWidth / 2} y={centerZ - viewDepth / 2} width={viewWidth} height={viewDepth} fill="url(#map-plan-grid)" />
+        <defs>
+          <pattern id="map-plan-step" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0H0V10" fill="none" stroke="#ccdbe9" strokeWidth=".75" /></pattern>
+          <pattern id="map-plan-grid" width="50" height="50" patternUnits="userSpaceOnUse">
+            <rect width="50" height="50" fill="url(#map-plan-step)" />
+            <path d="M50 0H0V50" fill="none" stroke="#afc7dc" strokeWidth="1.5" />
+          </pattern>
+        </defs>
+        <rect data-background="true" x={centerX - viewWidth * 4} y={centerZ - viewDepth * 4} width={viewWidth * 8} height={viewDepth * 8} fill="url(#map-plan-grid)" />
         {rooms.map((room) => {
           const points = roomPoints(visibleModel, room)
           const center = points.length ? { x: points.reduce((s, p) => s + p.x, 0) / points.length, z: points.reduce((s, p) => s + p.z, 0) / points.length } : { x: 0, z: 0 }
-          return <g key={room.id}><polygon points={asPoints(points)} className={`plan-room ${selectedId === room.id ? 'active' : ''} ${issueIds.has(room.id) ? 'invalid' : ''}`} onClick={(event) => { event.stopPropagation(); if (activeTool === 'select') onSelect(room.id); else actAt(pointFromEvent(event)) }} /><text x={center.x} y={center.z} className="plan-room-name">{room.name}</text></g>
+          return <g key={room.id}><polygon points={asPoints(points)} className={`plan-room ${selectedId === room.id ? 'active' : ''} ${issueIds.has(room.id) ? 'invalid' : ''}`} onClick={(event) => { event.stopPropagation(); if (activeTool === 'select') onSelect(room.id); else actAt(pointFromEvent(event)) }} />{!showFocus && <text x={center.x} y={center.z} className="plan-room-name">{room.name}</text>}</g>
         })}
         {walls.map((wall) => {
           const [a, b] = wallPoints(visibleModel, wall)
@@ -319,16 +318,13 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
           <rect x={-object.width / 2} y={-object.depth / 2} width={object.width} height={object.depth} fill={MATERIALS.find((m) => m.id === object.material)?.color || '#d8b98d'} />
           <path className="plan-facade" d={`M${-object.width / 2 + 5} ${object.depth / 2 - 4}H${object.width / 2 - 5}`} />
           <path className="plan-front" d={`M-7 ${object.depth / 2 + 6}L0 ${object.depth / 2 + 13}L7 ${object.depth / 2 + 6}`} />
-          <text transform={`rotate(${object.rotation})`} textAnchor="middle" dominantBaseline="central">{object.boxId ? `Ящик №${visibleModel.boxes?.find((box) => box.id === object.boxId)?.number || '…'}` : object.number ? `№${object.number}` : 'Новый'}</text>
-          {focusedFurniture?.id === object.id && focusedPlace && placeOffset && <g className="plan-place-marker">
-            <rect x={-object.width / 2 + placeOffset.x} y={-object.depth / 2 + placeOffset.z} width={focusedPlace.width} height={focusedPlace.depth} />
-            <circle cx={-object.width / 2 + placeOffset.x + focusedPlace.width / 2} cy={-object.depth / 2 + placeOffset.z + focusedPlace.depth} r="8" />
-            <text x={-object.width / 2 + placeOffset.x + focusedPlace.width / 2} y={object.depth / 2 + 35} textAnchor="middle">{focusedPlace.name}{focusedPlace.number ? ` №${focusedPlace.number}` : ''}</text>
-          </g>}
+          <title>{inventoryTitle(object)}</title>
+          {(!inside || focusedFurniture.id !== object.id) && <text transform={`rotate(${object.rotation})`} textAnchor="middle" dominantBaseline="central">{object.boxId ? `№${visibleModel.boxes?.find((box) => box.id === object.boxId)?.number || '…'}` : object.number ? `№${object.number}` : '+'}</text>}
         </g>)}
-        {placedBoxes.map((box) => <g key={box.id} transform={`translate(${box.x} ${box.z}) rotate(${-box.rotation})`} className={`plan-stored-box ${focused === box.id || selectedId === box.id ? 'active' : ''}`} onClick={(event) => { event.stopPropagation(); onSelect(box.id) }}>
-          <rect x={-box.width / 2} y={-box.depth / 2} width={box.width} height={box.depth} /><path d={`M${-box.width / 2} ${box.depth / 2 - 4}H${box.width / 2}`} /><text transform={`rotate(${box.rotation})`} textAnchor="middle" dominantBaseline="central">№{box.number}</text>
-        </g>)}
+        {inside && <g className="plan-place-marker" transform={`translate(${targetPlacement.x} ${targetPlacement.z}) rotate(${-targetPlacement.rotation})`}>
+          <rect x={-targetPlacement.width / 2} y={-targetPlacement.depth / 2} width={targetPlacement.width} height={targetPlacement.depth} />
+        </g>}
+        {inside && <text className="plan-cabinet-number" x={focusedFurniture.x} y={focusedFurniture.z} textAnchor="middle" dominantBaseline="central">{focusedFurniture.number ? `№${focusedFurniture.number}` : '+'}</text>}
         {visibleModel.stairs.filter((s) => s.fromFloorId === floorId || s.toFloorId === floorId).map((stair) => {
           const from = stair.fromFloorId === floorId
           const x = from ? stair.fromX : stair.toX, z = from ? stair.fromZ : stair.toZ
@@ -340,15 +336,37 @@ export default function Plan({ model, floorId, selectedId, targetId, focusId, fo
         })}
         {editing && activeTool === 'select' && vertices.filter((v) => editableVertexIds.has(v.id)).map((vertex) => <circle key={vertex.id} cx={vertex.x} cy={vertex.z} r="8" className="plan-vertex" onPointerDown={(event) => startDrag(event, 'vertex', vertex)} onClick={(event) => event.stopPropagation()} />)}
         {temporary.length > 0 && <polygon points={asPoints(temporary)} className="plan-drawing" />}
-        {draftPoints.map((point, index) => <circle key={index} cx={point.x} cy={point.z} r="5" fill="#234e78" />)}
-        {marker?.number && targetPlacement?.floorId === floorId && <g className="plan-inventory-marker" transform={`translate(${targetPlacement.x} ${targetPlacement.z})`}><path d="M0 -4L-9 -18H-34V-43H34V-18H9Z" /><text x="0" y="-30" textAnchor="middle" dominantBaseline="central">№{marker.number}</text></g>}
+        {draftPoints.map((point, index) => <circle key={index} cx={point.x} cy={point.z} r="6" fill="#234e78" pointerEvents="none" />)}
+        {targetText && targetPlacement?.floorId === floorId && <g className="plan-inventory-marker" transform={`translate(${markerPoint.x} ${markerPoint.z})`}>
+          <circle r="5" />
+          <path d="M0 5V24" />
+          <rect x={-Math.max(28, targetText.length * 5 + 9)} y="23" width={Math.max(56, targetText.length * 10 + 18)} height="28" rx="6" />
+          <text x="0" y="37" textAnchor="middle" dominantBaseline="central">{targetText}</text>
+        </g>}
         {showFocus && focusPoint && !focusedFurniture && <g className="plan-place-marker"><circle cx={focusPoint.x} cy={focusPoint.z} r="14" /><text x={focusPoint.x} y={focusPoint.z + 32} textAnchor="middle">Выход лестницы</text></g>}
         {editing && activeTool !== 'select' && <g className="plan-cursor"><path d={`M${cursor.x - 9} ${cursor.z}H${cursor.x + 9}M${cursor.x} ${cursor.z - 9}V${cursor.z + 9}`} /></g>}
       </svg>
+      {editing && activeTool === 'rectangle' && draftPoints.length > 0 && hoverPoint && <output className="plan-size">{Math.abs(hoverPoint.x - draftPoints[0].x)} × {Math.abs(hoverPoint.z - draftPoints[0].z)} см</output>}
       <div className="plan-zoom"><button type="button" className="secondary" aria-label="Отдалить план" onClick={() => setZoom(Math.max(.5, zoom / 1.4))}>−</button><button type="button" className="secondary" onClick={() => { setZoom(1); setOverviewKey(focusKey) }}>Весь этаж</button><button type="button" className="secondary" aria-label="Приблизить план" onClick={() => setZoom(Math.min(5, zoom * 1.4))}>+</button></div>
     </div>
-    {editing && activeTool !== 'select' && <div className="plan-instruction"><p>{activeTool === 'rectangle' ? 'Укажите два противоположных угла комнаты.' : activeTool === 'polygon' ? 'Отметьте углы по порядку, затем замкните контур.' : activeTool === 'door' || activeTool === 'window' ? 'Нажмите на стену, чтобы добавить проём.' : activeTool === 'furniture' ? 'Нажмите внутри комнаты. С клавиатуры перемещайте курсор стрелками и нажмите Enter.' : 'Укажите вход лестницы. Этаж назначения и выход можно изменить в карточке.'}</p>{activeTool === 'polygon' && draftPoints.length >= 3 && <button type="button" className="secondary" onClick={() => commitRoom(draftPoints)}>Замкнуть контур</button>}<button type="button" className="text-button" onClick={() => chooseTool('select')}>Отмена</button></div>}
+    {editing && activeTool === 'polygon' && draftPoints.length > 0 && <div className="map-actions">
+      <button type="button" className="secondary" onClick={() => { setDraftPoints(draftPoints.slice(0, -1)); setMessage('') }}>Убрать угол</button>
+      {draftPoints.length >= 3 && <button type="button" className="primary" onClick={() => commitRoom(draftPoints)}>Замкнуть контур</button>}
+    </div>}
+    {editing && selectedFurniture && activeTool === 'select' && <form className="plan-placement-fields" onSubmit={(event) => {
+        event.preventDefault()
+        if (!chosenSnapWall) return
+        try {
+          const snapped = snapFurnitureToWall(model, selectedFurniture, chosenSnapWall.id)
+          onChange({ ...model, furniture: model.furniture.map((object) => object.id === selectedFurniture.id ? snapped : object) })
+          setMessage('Мебель развёрнута фасадом в комнату и установлена у стены')
+        } catch (error) { setMessage(error.message) }
+      }}>
+        <label>Стена для мебели<select aria-label="Стена для мебели" value={chosenSnapWall?.id || ''} onChange={(event) => setSnapWallId(event.target.value)}>{furnitureWalls.map((wall, index) => <option key={wall.id} value={wall.id}>{wallLabel(wall, index)}</option>)}</select></label>
+        <button className="secondary" type="submit" disabled={!chosenSnapWall}>Привязать к стене</button>
+      </form>}
+    {focusedFurniture && activeTool === 'select' && <CabinetFront model={visibleModel} furniture={focusedFurniture} target={targetPlacement} onSelect={onSelect} />}
     {message && <p role="status" className="plan-message">{message}</p>}
-    {!rooms.length && <p className="plan-empty">{editing ? 'Выберите «Комната» и отметьте её углы на плане.' : 'На этом этаже пока нет помещений.'}</p>}
+    {!rooms.length && activeTool === 'select' && <p className="plan-empty">{editing ? 'Выберите «Комната» и отметьте её углы на плане.' : 'На этом этаже пока нет помещений.'}</p>}
   </div>
 }

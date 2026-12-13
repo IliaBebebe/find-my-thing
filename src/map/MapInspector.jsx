@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { request } from '../api.js'
 import { TYPES, addressText, inventoryTitle } from '../inventory.js'
-import { MATERIALS, canContainPlaces, copyFurniture, newId, normalizeRotation, roomPoints, wallPoints } from '../../shared/room-map.js'
-import { descendants, patchEntity } from './map-model.js'
+import { MATERIALS, canContainPlaces, copyFurniture, normalizeRotation, roomPoints, wallPoints } from '../../shared/room-map.js'
+import { createPlace, descendants, patchEntity } from './map-model.js'
+import LabelPlacementGuide from './LabelPlacementGuide.jsx'
+import { defaultLabelMarker, labelFaceHint } from '../../shared/label-marker.js'
 
 const fieldLabels = { title: 'Название', category: 'Категория', owner: 'Владелец', size: 'Размер', details: 'Описание' }
 const labelFaces = [['front', 'Передняя грань'], ['left', 'Левая грань'], ['right', 'Правая грань'], ['top', 'Верхняя грань']]
@@ -11,13 +13,16 @@ const entryPath = (entry) => {
   return entry.address?.at(-1)?.number === entry.number ? path : [path, inventoryTitle(entry)].filter(Boolean).join(' → ')
 }
 
-function NumberField({ label, value, onChange, min, max, step = 1 }) {
+function NumberField({ label, value, onChange, min, max, step = 1, normalize = (number) => number }) {
   const [text, setText] = useState(String(value ?? 0))
   useEffect(() => { setText(String(value ?? 0)) }, [value])
   return <label className="map-field"><span>{label}</span>
     <input type="number" step={step} min={min} max={max} value={text} onChange={(event) => setText(event.target.value)} onBlur={() => {
-      if (text.trim() && Number.isFinite(Number(text))) onChange(step === 1 ? Math.round(Number(text)) : Number(text))
-      else setText(String(value ?? 0))
+      if (!text.trim() || !Number.isFinite(Number(text))) { setText(String(value ?? 0)); return }
+      const rounded = step === 1 ? Math.round(Number(text)) : Number(text)
+      const committed = normalize(Math.max(min ?? -Number.MAX_SAFE_INTEGER, Math.min(max ?? Number.MAX_SAFE_INTEGER, rounded)))
+      setText(String(committed))
+      onChange(committed)
     }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }} />
   </label>
 }
@@ -107,11 +112,15 @@ function useItemDetail(entry) {
 }
 
 function GeometryFields({ selected: { entity, key }, model, update, onChange, onSelect, onFloorChange }) {
+  const parent = key === 'places' && [...model.furniture, ...model.places].find((value) => value.id === entity.parentId)
+  const floor = key === 'furniture' && model.floors.find((value) => value.id === model.rooms.find((room) => room.id === entity.roomId)?.floorId)
   const number = (field, label, min, max, step = 1) => <NumberField key={field} label={label} value={entity[field]}
-    min={min} max={max} step={step} onChange={(value) => update({ [field]: field === 'rotation' ? normalizeRotation(value) : value })} />
+    min={min} max={max} step={step} normalize={field === 'rotation' ? normalizeRotation : undefined} onChange={(value) => update({ [field]: value })} />
   const name = entity.name !== undefined && <TextField label="Название" value={entity.name} onChange={(value) => update({ name: value })} />
   const dimensions = <>
-    {number('width', 'Ширина, см', 1)}{number('height', 'Высота, см', 1)}{number('depth', 'Глубина, см', 1)}
+    {number('width', 'Ширина, см', 1, parent ? Math.max(1, parent.width - entity.x) : undefined)}
+    {number('height', entity.type === 'shelf' ? 'Толщина, см' : 'Высота, см', 1, parent ? Math.max(1, parent.height - entity.y) : floor ? Math.max(1, floor.ceilingHeight - entity.y) : undefined)}
+    {number('depth', 'Глубина, см', 1, parent ? Math.max(1, parent.depth - entity.z) : undefined)}
   </>
   if (key === 'floors') return <div className="map-fields">{name}
     {number('order', 'Порядок', 0)}{number('elevation', 'Отметка этажа, см')}{number('ceilingHeight', 'Высота потолка, см', 1)}
@@ -151,13 +160,14 @@ function GeometryFields({ selected: { entity, key }, model, update, onChange, on
       <div className="map-fields">
         {name}<SelectField label="Материал" value={entity.material} options={MATERIALS.map(({ id, name }) => [id, name])} onChange={(material) => update({ material })} />
         {dimensions}{number('x', 'X, см')}{number('z', 'Z, см')}
-        {entity.presetId === 'wall-shelf' ? <NumberField label="Поверхность от пола, см" value={entity.y + entity.height} min={entity.height} onChange={(value) => update({ y: value - entity.height })} /> : number('y', 'Основание от пола, см', 0)}
+        {entity.presetId === 'wall-shelf' ? <NumberField label="Поверхность от пола, см" value={entity.y + entity.height} min={entity.height} max={floor?.ceilingHeight} onChange={(value) => update({ y: value - entity.height })} /> : number('y', 'Основание от пола, см', 0, floor ? Math.max(0, floor.ceilingHeight - entity.height) : undefined)}
         {number('rotation', 'Угол, °', undefined, undefined, 'any')}
         {entity.presetId?.startsWith('cabinet-') && <SelectField label="Петли дверцы" value={entity.hinge || 'left'} options={ [['left', 'Слева'], ['right', 'Справа']] } onChange={(hinge) => update({ hinge })} />}
         {entity.presetId === 'portable-box' && <SelectField label="Ящик каталога" value={entity.boxId || ''} options={[
           ['', 'Выберите ящик'], ...(model.boxes || []).map((box) => [box.id, inventoryTitle(box)]),
         ]} onChange={(boxId) => update({ boxId: boxId || null, boxVersion: model.boxes.find((box) => box.id === boxId)?.version ?? null })} />}
       </div>
+      {floor && <p className="map-size-help">Высота корпуса до {Math.max(0, floor.ceilingHeight - entity.y)} см при этом положении.{model.places.some((place) => place.parentId === entity.id) && ' Секции и полки подстроятся под размер корпуса.'}</p>}
       <div className="map-actions">
         <button className="secondary" onClick={() => update({ rotation: normalizeRotation(entity.rotation - 90) })}>−90°</button>
         <button className="secondary" onClick={() => update({ rotation: normalizeRotation(entity.rotation + 90) })}>+90°</button>
@@ -180,20 +190,12 @@ function GeometryFields({ selected: { entity, key }, model, update, onChange, on
     </>
   }
   if (key === 'places') return <div className="map-fields">
-    {name}{dimensions}{number('x', 'X внутри, см', 0)}{number('y', entity.type === 'shelf' ? 'Уровень от дна, см' : 'Высота от дна, см', 0)}{number('z', 'Z внутри, см', 0)}
+    {name}{dimensions}
+    {number('x', 'X внутри, см', 0, parent ? Math.max(0, parent.width - entity.width) : undefined)}
+    {number('y', entity.type === 'shelf' ? 'Уровень от дна, см' : 'Высота от дна, см', 0, parent ? Math.max(0, parent.height - entity.height) : undefined)}
+    {number('z', 'Z внутри, см', 0, parent ? Math.max(0, parent.depth - entity.depth) : undefined)}
   </div>
   return null
-}
-
-function addPlace(model, entity, type) {
-  const depth = Math.max(1, entity.depth - 4)
-  const width = Math.max(1, entity.width - 4)
-  const children = model.places.filter((place) => place.parentId === entity.id)
-  const level = Math.min(entity.height - 2, Math.max(2, ...children.filter((place) => place.type === type).map((place) => place.y + place.height + 5)))
-  return {
-    id: newId(type), parentId: entity.id, type, name: TYPES[type], x: 2, z: 2, depth, width,
-    y: type === 'section' ? 2 : level, height: type === 'section' ? Math.max(1, entity.height - 4) : type === 'drawer' ? Math.min(20, entity.height - level) : 2,
-  }
 }
 
 function impact(model, selected) {
@@ -261,7 +263,10 @@ export function MapInspector({ model, selected, entry, sticker, setSticker, show
     try { await action() } catch (failure) { setError(failure.message) }
     finally { setBusy(false) }
   }
-  const display = entry || (entity && { ...entity, type: entity.type || ({ floors: 'floor', rooms: 'room', walls: 'wall', vertices: 'vertex', stairs: 'stair' }[key]) })
+  const portable = key === 'furniture' && entity.presetId === 'portable-box'
+  const linkedBox = portable && model.boxes?.find((box) => box.id === entity.boxId)
+  const display = portable ? { ...entity, type: 'box', number: linkedBox?.number } : entry || (entity && { ...entity, type: entity.type || ({ floors: 'floor', rooms: 'room', walls: 'wall', vertices: 'vertex', stairs: 'stair' }[key]) })
+  const unsavedPlace = entity && ['furniture', 'places'].includes(key) && !Number.isSafeInteger(entity.number)
   const dependencies = selected && editing && deleting ? impact(model, selected) : null
   const placeBranches = entity && (key === 'furniture' || key === 'places') && canContainPlaces(entity)
   const details = itemDetail || (key === 'items' ? entity : null)
@@ -272,7 +277,8 @@ export function MapInspector({ model, selected, entry, sticker, setSticker, show
       <div className="map-selection-title"><div aria-live="polite">
         <h2>{inventoryTitle(display)}</h2>
         {entry && <><p className="map-object-type">{TYPES[entry.type] || entry.type}</p><p>{addressText(entry.address) || 'Место не назначено'}</p></>}
-        {!entry && entity && editing && entity.id.startsWith('new-') && <p>Новый объект</p>}
+        {unsavedPlace && !portable && <p>Номер и QR появятся после сохранения карты</p>}
+        {!entry && entity && editing && entity.id.startsWith('new-') && !unsavedPlace && <p>Новый объект</p>}
       </div><button className="text-button" onClick={onClose}>Закрыть</button></div>
       {details && !itemForm && <>
         <dl className="map-item-details">{Object.entries(fieldLabels).filter(([field]) => field !== 'title' && details[field]).map(([field, label]) => <div key={field}><dt>{label}</dt><dd>{details[field]}</dd></div>)}</dl>
@@ -299,25 +305,26 @@ export function MapInspector({ model, selected, entry, sticker, setSticker, show
         <PlacementPicker model={model} value={destination} onChange={setDestination} boxes={inventory.type === 'item'} excludedId={inventory.id} />
         <div className="map-actions"><button className="primary" disabled={busy || offline}>Сохранить место</button><button className="secondary" type="button" onClick={() => setMoving(false)}>Отмена</button></div>
       </form>}
-      {sticker && <>
-        <p className="map-notice">{sticker.stickerHint}</p>
-        {editing && entity && ['furniture', 'places'].includes(key) && <SelectField label="Грань для наклейки" value={sticker.marker?.face || 'front'} options={labelFaces} onChange={(face) => {
-          const marker = { ...sticker.marker, face }
+      {sticker && (!portable || sticker.number === display.number) && <>
+        <LabelPlacementGuide entry={sticker} />
+        {editing && entity && ['furniture', 'places'].includes(key) && sticker.type !== 'item' && (portable || sticker.number === entity.number) && <SelectField label="Грань для наклейки" value={sticker.marker?.face || 'front'} options={labelFaces} onChange={(face) => {
+          const marker = defaultLabelMarker(entity, face)
           update({ labelMarker: marker })
-          setSticker({ ...sticker, marker })
+          setSticker({ ...sticker, marker, stickerHint: labelFaceHint(face) })
         }} />}
       </>}
     </> : <h2>Места хранения</h2>}
     {itemForm ? <ItemForm key={itemForm.id || 'new'} model={model} item={itemForm} onSave={saveItem} onCancel={discardItemForm} onDirty={onItemDirty} offline={offline} fileToPhoto={fileToPhoto} />
-      : !offline && <button className="secondary" onClick={() => setItemForm({ target: entity?.number && (key === 'furniture' || key === 'places' || key === 'boxes')
-        ? { id: entity.id, type: key === 'boxes' ? 'box' : 'place' } : null })}>Добавить предмет</button>}
+      : !offline && (!entity || ['furniture', 'places', 'boxes', 'items'].includes(key)) && (!unsavedPlace || portable && linkedBox) && <button className="secondary" onClick={() => setItemForm({ target: portable && linkedBox
+        ? { id: linkedBox.id, type: 'box' } : entity?.number && (key === 'furniture' || key === 'places' || key === 'boxes')
+          ? { id: entity.id, type: key === 'boxes' ? 'box' : 'place' } : null })}>Добавить предмет</button>}
     {editing && !entity && <TextField label="Название карты" value={model.name} onChange={(name) => onChange({ ...model, name })} />}
     {editing && selected && !inventory && <>
       <GeometryFields key={entity.id} selected={selected} model={model} update={update} onChange={onChange} onSelect={onSelect} onFloorChange={onFloorChange} />
       {placeBranches && <details className="map-tree-group" open={model.places.every((place) => place.parentId !== entity.id) || undefined}>
         <summary>Добавить секцию или полку</summary>
         <div className="map-actions">{['section', 'shelf', 'drawer'].map((type) => <button key={type} className="secondary" onClick={() => {
-          const place = addPlace(model, entity, type)
+          const place = createPlace(model, entity, type, TYPES[type])
           onChange({ ...model, places: [...model.places, place] })
           onSelect(place.id)
         }}>{TYPES[type]}</button>)}</div>

@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import path from 'node:path'
 import { validateMap, PRESETS, MATERIALS, normalizeRotation, addRoom, createFurniture } from '../shared/room-map.js'
+import { defaultLabelMarker, labelStickerHint } from '../shared/label-marker.js'
 
 const collections = ['floors', 'vertices', 'walls', 'rooms', 'openings', 'stairs', 'furniture', 'places']
 const fields = ['title', 'category', 'owner', 'size', 'details', 'photo']
@@ -627,7 +628,6 @@ export class RoomMapStore {
 
   labels(input) {
     if (!this.transactionActive) return this.transaction(() => this.labels(input), false)
-    const hints = { cabinet: 'Передняя дверца или внешний передний край', section: 'Видимая стойка выбранного отделения', shelf: 'Передняя кромка полки', drawer: 'Верхняя часть фасада ящика', box: 'Передняя сторона коробки', item: 'Ровная доступная часть предмета' }
     const labels = this.labelNumbers(input).map((number) => {
       const entry = this.registry(number)
       if (!entry) return { number, status: 'free', type: null, printable: false, uri: null, name: 'Свободный номер' }
@@ -638,9 +638,9 @@ export class RoomMapStore {
         if (anchor && JSON.parse(anchor.data_json).presetId === 'portable-box') entity = anchor
       }
       const data = entity ? JSON.parse(entity.data_json) : null
-      const height = data?.height || 100
-      const marker = data?.labelMarker || (['item', 'box'].includes(entry.type) ? { face: 'front' } : { x: entry.type === 'section' ? -(data?.width || 40) / 2 + 1 : 0, y: height * (entry.type === 'section' ? 0.65 : entry.type === 'drawer' ? 0.8 : 0.5), z: (data?.depth || 40) / 2, face: 'front' })
-      return { ...location, number, type: entry.type, status: entry.status, printable: entry.status !== 'archived', uri: entry.type === 'box' ? `/box/${number}` : `/loc/${number}`, stickerHint: hints[entry.type] || hints.cabinet, marker }
+      const marker = data?.labelMarker || (['item', 'box'].includes(entry.type) ? { face: 'front' } : defaultLabelMarker({ ...data, type: entry.type }))
+      const stickerHint = labelStickerHint(entry.type, data?.labelMarker)
+      return { ...location, number, type: entry.type, status: entry.status, printable: entry.status !== 'archived', uri: entry.type === 'box' ? `/box/${number}` : `/loc/${number}`, stickerHint, marker }
     })
     return { labels, snapshotRevision: this.state().snapshot_revision }
   }

@@ -134,13 +134,13 @@ function IconButton({ children, label, ...props }) {
   )
 }
 
-function QrLabel({ boxId, compact = false, qrSize = 132 }) {
+function QrLabel({ boxId, compact = false, qrSize = 132, showNumber = true }) {
   const size = compact ? qrSize : 220
 
   return (
     <div className={compact ? 'qr-label compact' : 'qr-label'}>
       <QRCodeSVG className="sticker-qr" value={boxLink(boxId)} size={size} level="H" marginSize={4} boostLevel />
-      <span>{boxId}</span>
+      {showNumber && String(boxId).length <= 3 && <span>{boxId}</span>}
     </div>
   )
 }
@@ -466,20 +466,42 @@ function BoxEditor({ box, onChange, onSave, onDelete, onCancel, saving, missing,
   )
 }
 
-function PrintableLabels({ from, to, settings, labels, includeAddress }) {
+function PrintableLabels({ from, to, settings, labels, includeAddress, onProblem }) {
+  const pagesRef = useRef(null)
+  useEffect(() => {
+    const root = pagesRef.current
+    if (!root) { onProblem(''); return }
+    const check = () => {
+      if (pagesRef.current !== root) return
+      const { columns, rows, width, height, gap, qrSize } = settings
+      if (![columns, rows, width, height, gap, qrSize].every((v) => String(v).trim() && Number.isFinite(Number(v))) ||
+        !Number.isInteger(+columns) || !Number.isInteger(+rows) || columns < 1 || columns > 6 || rows < 1 || rows > 10 ||
+        width < 30 || width > 95 || height < 24 || height > 80 || gap < 0 || gap > 12 || qrSize < 16 || qrSize > 58) {
+        onProblem('Проверьте параметры. Допустимо 1–6 колонок, 1–10 строк, ширина 30–95 мм, высота 24–80 мм, зазор 0–12 мм и QR 16–58 мм.')
+      } else if (columns * width + (columns - 1) * gap > 186 || rows * height + (rows - 1) * gap > 273) {
+        onProblem('Сетка выходит за поля A4. Уменьшите число колонок или строк, размер этикеток или зазор.')
+      } else {
+        const overflowing = [...root.querySelectorAll('.sticker')].find((cell) =>
+          cell.scrollWidth > cell.clientWidth + 1 || cell.scrollHeight > cell.clientHeight + 1)
+        onProblem(overflowing ? `На наклейке №${overflowing.dataset.number} мало места. Увеличьте размер этикетки, уменьшите QR или отключите печать адреса.` : '')
+      }
+    }
+    check()
+    document.fonts.ready.then(check)
+  }, [from, to, labels, includeAddress, settings, onProblem])
   const start = Number(from), end = Number(to)
   const validRange = Number.isSafeInteger(start) && Number.isSafeInteger(end) && start > 0 && end >= start && end - start < 200
   const entries = labels ?? (validRange ? Array.from({ length: end - start + 1 }, (_, index) => ({
     number: start + index, type: 'box', uri: `/box/${start + index}`,
   })) : [])
   const sticker = (entry, compact = false) => entry.type === 'box'
-    ? <QrLabel boxId={entry.number} compact={compact} />
+    ? <QrLabel boxId={entry.number} compact={compact} showNumber={!compact || (settings.qrSize >= 30 && entry.number < 100)} />
     : <div className={compact ? 'sticker-qr' : 'qr-label'}><QRCodeSVG value={new URL(entry.uri, window.location.origin).href} size={132} level="M" marginSize={4} title={inventoryTitle(entry)} /></div>
-  const caption = (entry) => <>
+  const caption = (entry) => <div className="sticker-caption">
     <strong>{entry.type === 'box' ? `Ящик ${entry.number}` : `№${entry.number} ${TYPES[entry.type] || entry.type}`}</strong>
-    {entry.type === 'item' && entry.name && <span className="sticker-description">{entry.name}</span>}
+    {entry.type !== 'box' && entry.name && entry.name !== TYPES[entry.type] && <span className="sticker-description">{entry.name}</span>}
     {includeAddress && entry.address?.length > 0 && <span className="sticker-description">{addressText(entry.address)}</span>}
-  </>
+  </div>
 
   if (settings.mode === 'mini') {
     return (
@@ -494,8 +516,8 @@ function PrintableLabels({ from, to, settings, labels, includeAddress }) {
     )
   }
 
-  const columns = clampNumber(settings.columns, defaultLabelSettings.columns, 1, 6)
-  const rows = clampNumber(settings.rows, defaultLabelSettings.rows, 1, 10)
+  const columns = Math.floor(clampNumber(settings.columns, defaultLabelSettings.columns, 1, 6))
+  const rows = Math.floor(clampNumber(settings.rows, defaultLabelSettings.rows, 1, 10))
   const labelsPerPage = columns * rows
   const pages = []
 
@@ -513,11 +535,11 @@ function PrintableLabels({ from, to, settings, labels, includeAddress }) {
   }
 
   return (
-    <div className="label-pages" style={style}>
+    <div className="label-pages" style={style} ref={pagesRef}>
       {pages.map((pageIds, pageIndex) => (
         <div className="label-page" key={pageIndex}>
           {pageIds.map((entry) => (
-            <div className="sticker" key={entry.number}>
+            <div className={`sticker${includeAddress && settings.width - settings.qrSize >= 26 ? ' with-address' : ''}`} data-number={entry.number} key={entry.number}>
               {sticker(entry, true)}
               {caption(entry)}
             </div>
@@ -540,6 +562,7 @@ export default function App() {
   const [labelSelection, setLabelSelection] = useState(null)
   const [labelSettings, setLabelSettings] = useState(defaultLabelSettings)
   const [labelEntries, setLabelEntries] = useState([])
+  const [labelProblem, setLabelProblem] = useState('')
   const [includeAddress, setIncludeAddress] = useState(false)
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
@@ -710,7 +733,7 @@ export default function App() {
     }
     const path = view === 'map' ? (number ? `/loc/${number}` : '/map') : view === 'help' ? '/help' : '/'
     window.history.pushState({ view }, '', path)
-    if (activeView === 'help') window.scrollTo(0, 0)
+    window.scrollTo(0, 0)
   }
 
   async function saveBox() {
@@ -953,9 +976,10 @@ export default function App() {
                 <label>QR, мм <input value={labelSettings.qrSize} inputMode="numeric" onChange={(event) => setLabelSettings({ ...labelSettings, qrSize: event.target.value })} /></label>
               </>
             )}
-            <button className="primary" type="button" disabled={mapSupported && !labelEntries.length} onClick={() => window.print()}><Printer size={18} /> Печать</button>
+            <button className="primary" type="button" disabled={Boolean(labelProblem) || (mapSupported && !labelEntries.length)} onClick={() => window.print()}><Printer size={18} /> Печать</button>
           </div>
-          <PrintableLabels from={labelRange.from} to={labelRange.to} settings={labelSettings} labels={mapSupported ? labelEntries : undefined} includeAddress={includeAddress} />
+          {labelProblem && <p className="inline-error no-print" role="alert">{labelProblem}</p>}
+          <PrintableLabels from={labelRange.from} to={labelRange.to} settings={labelSettings} labels={mapSupported ? labelEntries : undefined} includeAddress={includeAddress} onProblem={setLabelProblem} />
         </section>
       )}
 

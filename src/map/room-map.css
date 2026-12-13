@@ -1,6 +1,6 @@
 .room-map { min-width: 0; --map-edge: #cbd6e2; --map-board: #f8fbff; }
 .map-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; }
-.map-header p, .map-selection-title p { color: var(--muted); margin: 4px 0 0; }
+.map-header p, .map-selection-title p { color: #53667c; margin: 4px 0 0; font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
 .map-header h1 { overflow-wrap: anywhere; }
 .map-header > div, .map-side { min-width: 0; }
 .map-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -13,7 +13,19 @@
 .map-search-status { margin: 8px 0; }
 .map-workbench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 320px); align-items: start; gap: 16px; }
 .map-drawing { min-width: 0; }
-.map-side { background: white; border: 1px solid var(--map-edge); border-radius: 12px; }
+.map-size-help { color: #53667c; font-size: 13px; line-height: 19px; margin: 0; }
+.map-side { background: white; border: 1px solid var(--map-edge); border-radius: 12px; overflow-wrap: anywhere; }
+.map-new-plan { margin: auto; max-width: min(460px, 100vw - 24px); max-height: 90dvh; padding: 22px; background: white; color: var(--ink); border: 1px solid var(--line); border-radius: 12px; }
+.map-new-plan::backdrop { background: #152b4266; }
+.map-new-plan form { display: grid; gap: 16px; }
+.map-new-plan fieldset { display: grid; border: 0; padding: 0; margin: 0; min-width: 0; }
+.map-new-plan legend { font-weight: 700; font-size: 15px; }
+.map-new-plan .map-checkbox { min-height: 42px; }
+.map-new-plan p, .map-number-help p { margin: 0; font-size: 14px; line-height: 21px; }
+.map-number-help { font-size: 14px; color: var(--blue); }
+.map-number-help summary { cursor: pointer; font-weight: 700; padding-block: 14px; }
+.map-number-help p { margin-bottom: 8px; max-width: 70ch; color: var(--ink); }
+.map-inspector, .map-selection > *, .map-tree > *, .map-field > *, .map-new-plan form > * { min-width: 0; }
 .map-selection { display: grid; gap: 12px; padding: 16px; }
 .map-selection-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .map-selection-title > div { min-width: 0; overflow-wrap: anywhere; }
@@ -47,7 +59,6 @@
 .map-matches { background: white; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; padding: 8px; max-height: 310px; overflow: auto; }
 .map-matches button { display: grid; text-align: left; padding: 8px; width: 100%; border-bottom: 1px solid var(--line); gap: 2px; color: var(--ink); }
 .map-matches span { font-size: 13px; color: var(--muted); }
-.map-announcement { min-height: 24px; padding-top: 6px; color: var(--blue); }
 .map-empty { min-height: 330px; background: var(--map-board); border: 1px solid var(--map-edge); border-radius: 12px; display: grid; place-content: center; justify-items: center; text-align: center; padding: 18px; }
 .map-start { margin-bottom: 16px; }
 .map-toggle-inspector { display: none; }
@@ -62,7 +73,6 @@
 .label-choices li, .catalog-search-results li { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; gap: 12px; border-bottom: 1px solid var(--line); }
 .label-choices li:last-child, .catalog-search-results li:last-child { border-bottom: 0; }
 .label-choices small { display: block; color: var(--muted); overflow-wrap: anywhere; }
-.sticker-description { display: block; font-size: 10px; line-height: 1.15; overflow-wrap: anywhere; }
 .catalog-search-results { background: white; border: 1px solid var(--line); border-radius: 12px; }
 .catalog-search-results p { margin: 3px 0 0; color: var(--muted); }
 @media (max-width: 850px) {
@@ -74,6 +84,13 @@
   .map-search { flex-basis: 100%; }
   .map-command-bar > .map-actions { gap: 6px; }
   .map-header h1 { font-size: 30px; line-height: 34px; }
+  .map-header { gap: 12px; margin-bottom: 12px; }
+  .map-header .map-actions { width: 100%; }
+  .map-header .map-actions button { padding-inline: 8px; flex: 1 1 auto; }
+  .map-command-bar > .map-actions { max-width: 100%; }
+  .map-floor { min-width: 0; max-width: 100%; }
+  .map-new-plan { padding: 16px; }
+  .map-new-plan .map-fields { grid-template-columns: minmax(0, 1fr); }
   .map-selection, .map-tree { padding: 12px; }
   .catalog-search-results li { align-items: flex-start; flex-direction: column; }
 }

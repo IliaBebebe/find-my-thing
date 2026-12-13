@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { request, writeInventory } from '../api.js'
-import { TYPES, addressText, inventoryTitle } from '../inventory.js'
+import { TYPES, inventoryTitle } from '../inventory.js'
+import LabelPlacementGuide from './LabelPlacementGuide.jsx'
 import './room-map.css'
 
 const labelStates = {
@@ -100,6 +101,7 @@ export default function LabelTools({ range, setRange, selection, offline, onLabe
 
   return <div className="label-tools no-print">
     <h1>Наклейки</h1>
+    <p className="label-registry-note">У мебели, полок, ящиков и вещей единый реестр номеров. Каждый QR открывает один объект: сверяйте номер, название и адрес перед печатью и наклеиванием. Номер сохраняется при переносе.</p>
     <form className="label-query" onSubmit={(event) => {
       event.preventDefault()
       try { resolve(optionsFor(mode, range, list)) } catch (error) { apply([]); setMessage(error.message) }
@@ -121,12 +123,17 @@ export default function LabelTools({ range, setRange, selection, offline, onLabe
         <button className="secondary" disabled={busy || offline || free.length === 0} onClick={reserve}>Зарезервировать под ящики{free.length > 0 && ` (${free.length})`}</button>
         <label className="map-checkbox"><input type="checkbox" checked={includeAddress} onChange={(event) => onIncludeAddress(event.target.checked)} /> Печатать адрес на наклейке</label>
       </div>
-      <ul className="label-choices" aria-label="Результаты проверки номеров">
+      {includeAddress && <p className="label-registry-note">После переноса QR откроет тот же объект по новому адресу. Напечатанный адрес потребуется заменить.</p>}
+      <p className="label-print-summary" role="status">К печати: {rows.filter((row) => row.printable && checked.has(row.number)).length}. Свободные номера печатаются после резерва. Архивные номера остаются в истории.</p>
+      <ul className="label-choices label-placement-choices" aria-label="Результаты проверки номеров и места наклеивания">
         {rows.map((row) => <li key={row.number}>
+          <div className="label-choice-content">
           <label className="map-checkbox"><input type="checkbox" checked={checked.has(row.number)} disabled={busy || row.status === 'archived'} onChange={() => toggle(row)} />
-            <span><strong>{inventoryTitle(row)}</strong><small>{[TYPES[row.type], labelStates[row.status], addressText(row.address)].filter(Boolean).join(' · ')}</small></span>
+            <span><strong>{inventoryTitle(row)}</strong><small>{[TYPES[row.type], labelStates[row.status]].filter(Boolean).join(' · ')}</small></span>
           </label>
-          {row.status === 'active' && <button className="text-button" onClick={() => onMap(row.number)}>Карта</button>}
+          <LabelPlacementGuide entry={row} showObject={false} />
+          </div>
+          {row.status === 'active' && <button className="text-button" onClick={() => onMap(row.number)} aria-label={`Показать на карте: ${inventoryTitle(row)}`}>Показать на карте</button>}
         </li>)}
       </ul>
     </>}

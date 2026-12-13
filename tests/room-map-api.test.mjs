@@ -273,6 +273,10 @@ test('malformed geometry is rejected atomically and prototype-like IDs remap saf
     assert.equal(saved.body.map.rooms[0].floorId, saved.body.idMap.__proto__)
     assert.equal(saved.body.map.places[0].parentId, saved.body.idMap.constructor)
     assert.deepEqual(saved.body.map.furniture[0].labelMarker, model.furniture[0].labelMarker)
+    const markerLabel = (await server.request('/api/labels/resolve', 'POST', { numbers: [saved.body.map.furniture[0].number] })).body.labels[0]
+    assert.deepEqual(markerLabel.marker, model.furniture[0].labelMarker)
+    assert.match(markerLabel.stickerHint, /^Левая грань объекта/)
+    assert.equal(markerLabel.uri, `/loc/${saved.body.map.furniture[0].number}`)
     assert.equal(JSON.stringify(saved.body.map).includes('data:image/'), false)
   } finally { await server.close(); await rm(directory, { recursive: true, force: true }) }
 })

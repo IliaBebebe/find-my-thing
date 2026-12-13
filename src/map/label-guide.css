@@ -1,0 +1,19 @@
+.label-placement-guide { display: grid; gap: 6px; margin: 0; min-width: 0; font-size: 13px; }
+.label-placement-guide > div { min-width: 0; }
+.label-placement-guide dt { color: var(--muted); font-size: 12px; }
+.label-placement-guide dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.label-registry-note { max-width: 75ch; margin: 0; color: var(--muted); font-size: 14px; }
+.label-choices.label-placement-choices { max-height: 520px; }
+.label-placement-choices li { align-items: flex-start; }
+.label-placement-choices .map-checkbox { align-items: flex-start; }
+.label-placement-choices .map-checkbox input { margin-top: 3px; }
+.label-choice-content { display: grid; gap: 8px; min-width: 0; flex: 1; }
+.label-choice-content .map-checkbox { width: fit-content; }
+.label-choice-content .label-placement-guide { margin-left: 26px; }
+.label-placement-choices .text-button { flex-shrink: 0; min-height: 44px; }
+.label-print-summary { margin: 0; font-size: 14px; }
+.label-placement-choices :is(button, input):focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+@media (max-width: 560px) {
+  .label-placement-choices li { flex-direction: column; gap: 4px; }
+  .label-placement-choices .text-button { margin-left: 26px; }
+}

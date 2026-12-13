@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scenePlacement, floorBounds, focusOccluders, furnitureParts, labelPoint, wallPieces } from '../src/map/scene-model.js'
+import { Euler, Vector3 } from 'three'
+import { sceneIndex, scenePlacement, floorBounds, focusOccluders, focusView, furnitureParts, labelPoint, labelRotations, wallPieces } from '../src/map/scene-model.js'
+import { patchEntity } from '../src/map/map-model.js'
 
 const model = {
   floors: [{ id: 'floor' }], rooms: [{ id: 'room', floorId: 'floor' }],
@@ -112,4 +114,76 @@ test('single-door handle changes side with the hinge setting', () => {
   const right = furnitureParts({ ...furniture, hinge: 'right' }, [], false).find((part) => part.tone === 'handle')
   assert.equal(left.position[0], -right.position[0])
   assert.ok(left.position[0] > 0)
+})
+
+test('QR attachment stays on the resized object and preserves the side coordinate', () => {
+  const placement = { x: 0, y: 10, z: 0, rotation: 0, width: 40, height: 50, depth: 20 }
+  assert.deepEqual(labelPoint(placement, { x: 90, y: 180, z: 30 }), { x: 20, y: 60, z: 10 })
+  assert.deepEqual(labelPoint(placement, { face: 'right', y: 20, z: -5 }), { x: 21, y: 30, z: -5 })
+  assert.deepEqual(labelPoint(placement, { face: 'bottom' }), { x: 0, y: 9, z: 0 })
+})
+
+test('portrait focus fits wide furniture using the horizontal field of view', () => {
+  const focus = { x: 0, y: 0, z: 0, width: 200, height: 80, depth: 60, rotation: 0 }
+  const portrait = focusView(focus, 0.5)
+  const landscape = focusView(focus, 2)
+  assert.ok(portrait.position.z > landscape.position.z)
+  const nearestFaceDistance = portrait.position.z - focus.depth / 2
+  assert.ok(nearestFaceDistance * Math.tan(Math.PI / 8) * 0.5 > focus.width / 2)
+})
+
+test('height updates keep rendered nested shelves inside the cabinet with positive boards', () => {
+  const resized = patchEntity(model, 'furniture', 'cabinet', { height: 80 })
+  const furniture = resized.furniture[0]
+  const children = resized.places.map((place) => ({ place, placement: scenePlacement(resized, place.id) }))
+  const parts = furnitureParts(furniture, children, true)
+  assert.ok(parts.every((part) => part.size.every((dimension) => dimension > 0)))
+  for (const { placement } of children) {
+    assert.ok(placement.y >= furniture.y)
+    assert.ok(placement.y + placement.height <= furniture.y + furniture.height)
+  }
+  assert.deepEqual(resized.places.map((place) => place.id), model.places.map((place) => place.id))
+})
+
+test('open drawer QR, selection and stored contents follow the rendered drawer at every rotation', () => {
+  for (const rotation of [0, 90, 180, 270]) {
+    const scene = {
+      rooms: [{ id: 'room', floorId: 'floor' }],
+      furniture: [{ id: 'dresser', roomId: 'room', presetId: 'dresser', x: 100, y: 0, z: 100, width: 90, height: 85, depth: 50, rotation }],
+      places: [{ id: 'drawer', parentId: 'dresser', type: 'drawer', x: 2, y: 2, z: 2, width: 86, height: 25, depth: 46 }],
+      boxes: [{ id: 'box', placeId: 'drawer' }],
+    }
+    const index = sceneIndex(scene)
+    const opened = new Set(['dresser'])
+    const closed = scenePlacement(scene, 'drawer', index)
+    const shown = scenePlacement(scene, 'drawer', index, opened)
+    const rendered = furnitureParts(scene.furniture[0], [{ place: scene.places[0], placement: closed }], true).find((part) => part.id === 'drawer')
+    const sticker = labelPoint(shown, { face: 'front' })
+    const angle = rotation * Math.PI / 180
+    assert.ok(Math.abs(sticker.x - (100 + (rendered.position[2] + rendered.size[2] / 2) * Math.sin(angle))) < 0.00001)
+    assert.ok(Math.abs(sticker.z - (100 + (rendered.position[2] + rendered.size[2] / 2) * Math.cos(angle))) < 0.00001)
+    const boxBefore = scenePlacement(scene, 'box', index)
+    const boxAfter = scenePlacement(scene, 'box', index, opened)
+    assert.ok(Math.abs((boxAfter.x - boxBefore.x) - (shown.x - closed.x)) < 0.00001)
+    assert.ok(Math.abs((boxAfter.z - boxBefore.z) - (shown.z - closed.z)) < 0.00001)
+  }
+})
+
+test('portrait occlusion uses the same camera corridor as portrait focus', () => {
+  const target = { id: 'target', roomId: 'room', x: 0, y: 0, z: 0, rotation: 0, width: 200, height: 80, depth: 60 }
+  const blocker = { id: 'blocker', roomId: 'room', x: 81, y: 0, z: 450, rotation: 0, width: 60, height: 220, depth: 50 }
+  const scene = { rooms: [{ id: 'room', floorId: 'floor' }], furniture: [target, blocker] }
+  assert.deepEqual([...focusOccluders(scene, 'floor', target, 1)], [])
+  assert.deepEqual([...focusOccluders(scene, 'floor', target, 0.5)], ['blocker'])
+})
+
+test('top and bottom QR keep the rotated narrow surface orientation', () => {
+  const shelf = { rotation: 90, width: 100, depth: 5 }
+  for (const face of ['top', 'bottom']) {
+    const rotations = labelRotations(shelf, face)
+    const corner = new Vector3(8, 2, 0).applyEuler(new Euler(...rotations.face)).applyEuler(new Euler(...rotations.object))
+    assert.ok(Math.abs(corner.x) <= shelf.depth / 2)
+    assert.ok(Math.abs(corner.z) <= shelf.width / 2)
+    assert.ok(Math.abs(corner.y) < 0.00001)
+  }
 })

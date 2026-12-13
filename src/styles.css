@@ -249,6 +249,8 @@ textarea { resize: vertical; }
 }
 
 .label-page .sticker {
+  align-content: center;
+  grid-template-columns: minmax(0, 1fr);
   height: var(--label-height, 48mm);
   min-height: 0;
   width: var(--label-width, 58mm);
@@ -257,6 +259,18 @@ textarea { resize: vertical; }
   text-align: center;
 }
 
+.label-page .sticker.with-address {
+  grid-template-columns: var(--label-qr-size, 30mm) minmax(0, 1fr);
+  text-align: left;
+  column-gap: 5px;
+}
+
+.label-page .qr-label.compact { padding: 0; max-width: none; }
+.label-page .sticker-qr svg { display: block; width: 100%; height: 100%; }
+.sticker-caption { min-width: 0; overflow-wrap: anywhere; line-height: 1.15; }
+.sticker-caption .sticker-description { display: block; font-size: 10px; line-height: 1.2; margin-top: 2px; }
+.mini-label-page .sticker-caption { text-align: center; }
+.mini-label-page .sticker-description { font-size: 15px; }
 .label-page .sticker-qr {
   height: var(--label-qr-size, 30mm);
   width: var(--label-qr-size, 30mm);

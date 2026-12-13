@@ -2,9 +2,12 @@ import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, use
 import { request, writeInventory } from '../api.js'
 import { TYPES, addressText, exactNumber, inventoryTitle, isActive, searchSnapshot, statusText } from '../inventory.js'
 import { validateMap } from '../../shared/room-map.js'
+import { defaultLabelMarker, labelStickerHint } from '../../shared/label-marker.js'
 import Plan from './Plan.jsx'
+import NewPlan from './NewPlan.jsx'
 import { MapInspector, MapTree } from './MapInspector.jsx'
 import { findEntity, geometry, newFloor, rebaseGeometry, rootFurniture, withInventory } from './map-model.js'
+import { scenePlacement } from './scene-model.js'
 import './room-map.css'
 
 const Scene = lazy(() => import('./Scene.jsx'))
@@ -21,13 +24,16 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
   const [saved, setSaved] = useState(null)
   const [draft, setDraft] = useState(null)
   const [history, setHistory] = useState({ undo: [], redo: [] })
-  const [floorId, setFloorId] = useState('')
+  const [floorId, setFloorId] = useState(() => {
+    try { return localStorage.getItem('find-my-thing-floor') || '' } catch { return '' }
+  })
   const [selection, setSelection] = useState(null)
   const [focus, setFocus] = useState({ key: 0 })
   const [showAllKey, setShowAllKey] = useState(0)
   const [view, setView] = useState('plan')
   const [sceneUnavailable, setSceneUnavailable] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [creating, setCreating] = useState(false)
   const [tool, setTool] = useState('select')
   const [presetId, setPresetId] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -60,10 +66,22 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
   const activeFloor = floors.find((floor) => floor.id === floorId) || floors[0]
   const issues = useMemo(() => editing && draft ? validateMap(draft) : [], [draft, editing])
   const selected = model ? findEntity(model, selection?.id) : null
-  const indexed = selection?.number && model?.searchIndex?.find((value) => value.number === selection.number)
-  const entry = indexed && selection.entry?.item && indexed.version === selection.entry.version
+  const indexed = selection?.id && model?.searchIndex?.find((value) => value.id === selection.id)
+  const savedEntry = indexed && selection.entry?.item && indexed.version === selection.entry.version
     ? { ...indexed, item: selection.entry.item } : indexed || selection?.entry
+  const entry = editing && savedEntry && selected && ['furniture', 'places'].includes(selected.key)
+    ? { ...savedEntry, name: selected.entity.name } : savedEntry
   const targetId = entry?.target?.id || selected?.entity.id || selection?.id
+  const drawing = useRef(null)
+  useEffect(() => {
+    if (!activeFloor || editing) return
+    try { localStorage.setItem('find-my-thing-floor', activeFloor.id) } catch { /* Storage may be disabled. */ }
+  }, [activeFloor?.id, editing])
+  useEffect(() => {
+    if ((focus.id || focus.drawing) && window.matchMedia('(max-width: 850px)').matches) {
+      drawing.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [focus.key])
 
   useEffect(() => { onDirty(dirty || itemDirty) }, [dirty, itemDirty, onDirty])
   useEffect(() => () => { searchRequest.current?.abort(); mapRequest.current++; onDirty(false) }, [onDirty])
@@ -113,6 +131,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
   }, [reload])
 
   function setTarget(result, latest = current.current.model, inScene = true) {
+    reflectLocation(result.number)
     setSearch(null)
     setSearchError('')
     setSticker(null)
@@ -120,8 +139,9 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     setItemDirty(false)
     setSelection({ id: result.id, number: result.number, entry: result })
     setExpanded(true)
-    if (result.floorId) setFloorId(result.floorId)
     const target = result.target?.id
+    const floor = latest && target && scenePlacement(latest, target)?.floorId
+    if (floor || result.floorId) setFloorId(floor || result.floorId)
     const box = latest?.boxes?.find((value) => value.id === target)
     const boxParent = box?.targetId || box?.placeId || box?.parentId || box?.target?.id
     const focusId = latest ? rootFurniture(latest, boxParent || target) || target : target
@@ -129,7 +149,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     if (inScene && target && !sceneUnavailable) setView('3d')
   }
 
-  async function resolve(number) {
+  async function resolve(number, withSticker = false) {
     if (!discardItemForm()) return
     const controller = new AbortController()
     searchRequest.current?.abort()
@@ -161,7 +181,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
       next ??= searchSnapshot(map, String(number))[0] || { number, status: 'unknown' }
       if (!controller.signal.aborted) {
         setTarget(next, map)
-        if (jump?.sticker && jump.number === number && isActive(next) && !current.current.offline) {
+        if (withSticker && isActive(next) && !current.current.offline) {
           await showSticker(next, map, controller.signal).catch(() => {})
         }
       }
@@ -176,7 +196,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     if (saved && jump && handledJump.current !== jump) {
       handledJump.current = jump
       setQuery(String(jump.number))
-      resolve(jump.number)
+      resolve(jump.number, jump.sticker)
     }
   }, [saved, jump])
 
@@ -220,14 +240,29 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     }
   }
 
-  function changeFloor(next, point) {
-    if (!discardItemForm()) return
+  function reflectLocation(number) {
+    // A previous /loc/ link must not reopen an old selection after a reload.
+    const path = number ? `/loc/${number}` : '/map'
+    if (window.location.pathname !== path) window.history.replaceState({ view: 'map' }, '', path)
+  }
+
+  function changeFloor(next, point, drawing = false) {
+    if (!discardItemForm()) return false
+    reflectLocation()
+    searchRequest.current?.abort()
+    setSearching(false)
+    setSearch(null)
+    setSearchError('')
+    setQuery('')
+    setMessage('')
+    setTool('select')
     setFloorId(next)
     setSelection(null)
     setSticker(null)
     setItemForm(null)
-    setFocus((before) => ({ point, key: before.key + 1 }))
+    setFocus((before) => ({ point, drawing, key: before.key + 1 }))
     if (!point) setShowAllKey((key) => key + 1)
+    return true
   }
 
   function select(id, focusObject = false) {
@@ -238,10 +273,19 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     setItemForm(null)
     const anchor = model?.furniture.find((object) => object.id === id && object.boxId)
     if (anchor && !editing) id = anchor.boxId
-    const found = model?.searchIndex?.find((value) => value.id === id || (anchor && value.id === anchor.boxId))
-    if (focusObject && found?.floorId) setFloorId(found.floorId)
-    if (focusObject) setFocus((before) => ({ id: rootFurniture(model, id) || id, key: before.key + 1 }))
-    if (!id) setFocus((before) => ({ key: before.key + 1 }))
+    const found = model?.searchIndex?.find((value) => value.id === id)
+    if (id !== selection?.id) {
+      reflectLocation()
+      setSearch(null)
+      setSearchError('')
+      setQuery('')
+    }
+    if (focusObject && id) {
+      const placement = scenePlacement(model, id)
+      const floor = placement?.floorId || findEntity(model, id)?.entity.floorId || found?.floorId
+      if (floor) setFloorId(floor)
+      setFocus((before) => ({ id: placement?.furnitureId || id, key: before.key + 1 }))
+    } else if (!id || (view === '3d' && (focus.id || focus.point))) setFocus((before) => ({ key: before.key + 1 }))
     setSelection(id ? { id, number: found?.number, entry: found } : null)
     setExpanded(Boolean(id))
   }
@@ -252,12 +296,15 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     setHistory((value) => ({ undo: [...value.undo.slice(-49), model], redo: [] }))
     setDraft(next)
     setSaveError('')
+    setMessage('')
   }
 
   function beginEdit() {
+    if (!discardItemForm()) return
     setDraft(saved)
     setEditing(true)
     setTool('select')
+    setMessage('')
   }
 
   function reset() {
@@ -271,36 +318,58 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     setHistory({ undo: [], redo: [] })
     setSaveError('')
     setTool('select')
+    setSticker(null)
+    if (selection?.id && !findEntity(base, selection.id)) setSelection(null)
+    if (!base.floors.some((floor) => floor.id === activeFloor?.id)) changeFloor(base.floors[0]?.id)
   }
 
-  function addFloor() {
-    if (!discardItemForm()) return
-    const floor = newFloor(model)
-    const next = { ...model, floors: [...model.floors, floor] }
+  function createPlan(next, withRoom = false) {
+    const floor = next.floors.at(-1)
+    if (!changeFloor(floor.id, null, true)) return
+    setCreating(false)
     if (editing) change(next)
     else {
       setEditing(true)
       setDraft(next)
       setHistory({ undo: [model], redo: [] })
     }
-    setFloorId(floor.id)
-    setSelection({ id: floor.id })
+    setSelection({ id: withRoom ? next.rooms.at(-1).id : floor.id })
     setExpanded(true)
-    setTool('rectangle')
+    setTool(withRoom ? 'select' : 'rectangle')
     setView('plan')
+  }
+
+  function addFloor() {
+    createPlan({ ...model, floors: [...model.floors, newFloor(model)] })
+  }
+
+  function restoreDraft(next) {
+    if (!next.floors.some((floor) => floor.id === activeFloor?.id)) {
+      setFloorId(next.floors.at(-1)?.id)
+    } else {
+      const addedFloor = next.floors.find((floor) => !model.floors.some((current) => current.id === floor.id))
+      if (addedFloor) setFloorId(addedFloor.id)
+      else if (selection?.id) {
+        const placement = scenePlacement(next, selection.id)
+        if (placement?.floorId) setFloorId(placement.floorId)
+      }
+    }
+    if (selection?.id && !findEntity(next, selection.id)) setSelection(null)
+    setFocus((before) => ({ key: before.key + 1 }))
+    setTool('select')
+    setDraft(next)
+    setSaveError('')
   }
 
   function goBack() {
     if (!history.undo.length || saving || previewLatest) return
-    setDraft(history.undo.at(-1))
+    restoreDraft(history.undo.at(-1))
     setHistory({ undo: history.undo.slice(0, -1), redo: [...history.redo, model] })
-    setSaveError('')
   }
   function goForward() {
     if (!history.redo.length || saving || previewLatest) return
-    setDraft(history.redo.at(-1))
+    restoreDraft(history.redo.at(-1))
     setHistory({ undo: [...history.undo, model], redo: history.redo.slice(0, -1) })
-    setSaveError('')
   }
 
   async function save() {
@@ -308,7 +377,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     const invalid = issues.find((issue) => issue.severity !== 'warning')
     if (invalid) {
       setSaveError(invalid.message)
-      if (invalid.objectId !== 'map') select(invalid.objectId)
+      if (invalid.objectId !== 'map') select(invalid.objectId, true)
       return
     }
     setSaving(true)
@@ -378,14 +447,16 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
 
   async function showSticker(value, currentModel = current.current.model, signal) {
     if (!value?.number) return
+    const selectionAtRequest = current.current.selection
     const { labels } = await request('/labels/resolve', { method: 'POST', body: JSON.stringify({ numbers: [value.number] }), signal })
     const label = labels[0]
-    if (!label?.printable || signal?.aborted || (!signal && current.current.selection?.number !== value.number)) return
+    if (signal?.aborted || (!signal && current.current.selection !== selectionAtRequest)) return
+    if (!label?.printable) throw new Error('Для этого номера наклейка недоступна.')
     setSticker(label)
-    if (label.target?.id && !sceneUnavailable) {
+    if (label.target?.id) {
       const box = currentModel.boxes?.find((entry) => entry.id === label.target.id)
       const parent = box?.targetId || box?.placeId || box?.target?.id
-      setView('3d')
+      if (!sceneUnavailable) setView('3d')
       setFocus((before) => ({ id: rootFurniture(currentModel, parent || label.target.id) || label.target.id, key: before.key + 1 }))
     }
   }
@@ -413,22 +484,34 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     focusKey: focus.key, focusPoint: focus.point, onSelect: select, onFloorChange: changeFloor,
     onChange: change, editing: editing && !saving && !previewLatest, showAllKey,
   }
-  const marker = sticker
-    ? { ...sticker.marker, number: sticker.number, type: sticker.type, targetId: sticker.target?.id }
+  const stickerEntity = selected?.entity
+  const currentSticker = sticker && (sticker.number === entry?.number ||
+    (stickerEntity?.boxId && stickerEntity.boxId === sticker.id)) ? sticker : null
+  const displayedSticker = currentSticker && ['furniture', 'places'].includes(selected?.key)
+    ? { ...currentSticker, marker: stickerEntity.labelMarker || defaultLabelMarker(stickerEntity),
+      stickerHint: labelStickerHint(currentSticker.type, stickerEntity.labelMarker) }
+    : currentSticker
+  const marker = displayedSticker
+    ? { ...displayedSticker.marker, sticker: true, hint: displayedSticker.stickerHint, number: displayedSticker.number, type: displayedSticker.type, targetId: displayedSticker.target?.id }
     : entry?.type === 'item' && entry.target ? { number: entry.number, type: 'item', targetId: entry.target.id } : null
 
   return <section className="room-map no-print">
     <header className="map-header">
-      <div><h1>{model.name || 'Карта хранения'}</h1><p>{activeFloor?.name || 'Карта хранения'}{offline && cachedAt && ` · Снимок от ${new Date(cachedAt).toLocaleString('ru-RU')}, версия ${saved.snapshotRevision}`}</p></div>
+      <div><h1>{activeFloor?.name || 'Карта хранения'}</h1><p>{model.name || 'Карта хранения'} · {editing ? 'Черновик общей карты' : 'Общая карта'}{offline && cachedAt && ` · Снимок от ${new Date(cachedAt).toLocaleString('ru-RU')}, версия ${saved.snapshotRevision}`}</p></div>
       <div className="map-actions">
         {editing ? <>
           <button type="button" className="secondary" disabled={!history.undo.length || saving || previewLatest} onClick={goBack}>Отменить действие</button>
           <button type="button" className="secondary" disabled={!history.redo.length || saving || previewLatest} onClick={goForward}>Повторить</button>
           <button type="button" className="secondary" disabled={saving} onClick={reset}>Сбросить черновик</button>
           <button type="button" className="primary" disabled={!dirty || saving || offline || previewLatest} onClick={save}>{saving ? 'Сохраняем…' : 'Сохранить'}</button>
-        </> : activeFloor && <button type="button" className="secondary" onClick={beginEdit}>Редактировать</button>}
+        </> : activeFloor && <>
+          <button type="button" className="secondary" onClick={beginEdit}>Редактировать</button>
+          <button type="button" className="primary" onClick={() => setCreating(true)}>Нарисовать квартиру</button>
+        </>}
       </div>
     </header>
+    {creating && <NewPlan model={model} onCreate={createPlan} onCancel={() => setCreating(false)} />}
+    {message && <div className="map-notice" role="status">{message}</div>}
     {offline && <div className="map-notice" role="status">Офлайн-просмотр. Сохранение и перенос станут доступны после подключения.</div>}
     {saveError && <div className="map-notice map-error" role="alert">{saveError}</div>}
     {conflict && <div className="map-notice">
@@ -466,17 +549,23 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
       </li>)}</ul> : <p role="status">Совпадений нет.</p>}
     </div>}
     <div className="map-workbench">
-      <div className="map-drawing">
+      <div className="map-drawing" ref={drawing}>
         {sceneUnavailable && <p className="map-notice" role="status">3D недоступно. План и список мест доступны ниже.</p>}
         {!activeFloor ? <div className="map-empty">
           <h2>План ещё не создан</h2>
           <p>Добавьте этаж и нарисуйте первую комнату.</p>
-          <button className="primary" onClick={addFloor}>Создать план</button>
+          <button className="primary" onClick={() => setCreating(true)}>Создать план</button>
         </div> : view === '3d' ? <SceneBoundary onUnavailable={noScene}>
           <Suspense fallback={<div className="map-empty" role="status">Загружаем 3D…</div>}>
             <Scene {...sceneProps} marker={marker} onUnavailable={noScene} />
           </Suspense>
-        </SceneBoundary> : <Plan {...sceneProps} marker={marker} tool={tool} presetId={presetId} onToolChange={setTool} onPresetChange={setPresetId} />}
+        </SceneBoundary> : <Plan key={activeFloor.id} {...sceneProps} marker={marker} tool={tool} presetId={presetId} onToolChange={setTool} onPresetChange={setPresetId} />}
+        {activeFloor && <details className="map-number-help">
+          <summary>Как читать номера и подсветку</summary>
+          <p>Синий контур отмечает выбранную мебель. У вещи подсвечивается её полка, секция или ящик. Номер у метки принадлежит самой вещи.</p>
+          <p>Шкафы, секции, полки, ящики и вещи получают номера из одной очереди при сохранении. Автоматический номер идёт за наибольшим в реестре. После переноса он сохраняется, после удаления остаётся в архиве.</p>
+          <p>В названии «Полка 1 №7» первая цифра обозначает ярус в шкафу. Для поиска и QR используйте №7. Выберите объект и нажмите «Где наклеить».</p>
+        </details>}
       </div>
       <aside className="map-side" aria-label="Выбранный объект и места хранения">
         <button className="secondary map-toggle-inspector" aria-expanded={expanded} aria-controls="map-inspector" onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть панель' : 'Объект и места хранения'}</button>
@@ -484,7 +573,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
           {selection && !isActive(entry) && !selected && entry ? <div className="map-selection" aria-live="polite">
             <h2>№{entry.number}</h2><p>{statusText[entry.status]}</p>
             {entry.status === 'reserved' && <button className="secondary" onClick={() => onOpenBox(entry.number)}>Открыть ящик</button>}
-          </div> : <MapInspector model={model} selected={selected} entry={entry} sticker={sticker} setSticker={setSticker} showSticker={showSticker} issues={issues}
+          </div> : <MapInspector model={model} selected={selected} entry={entry} sticker={displayedSticker} setSticker={setSticker} showSticker={showSticker} issues={issues}
             editing={sceneProps.editing} offline={offline} itemForm={itemForm} setItemForm={setItemForm} onItemDirty={setItemDirty} discardItemForm={discardItemForm} saveItem={saveItem} move={move} onChange={change}
             onSelect={(id) => select(id, true)} onClose={() => select(null)} onOpenBox={onOpenBox} onLabels={onLabels} fileToPhoto={fileToPhoto}
             onRequestEdit={beginEdit} onFloorChange={(id) => setFloorId(id)} />}
@@ -492,6 +581,5 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
         </div>
       </aside>
     </div>
-    <div className="map-announcement" role="status">{message}</div>
   </section>
 }

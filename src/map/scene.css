@@ -7,6 +7,7 @@
 .map-scene-navigation { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; background: #fff; border: 1px solid var(--line); padding: 4px; border-radius: 10px; }
 .map-scene-navigation .icon-button { min-height: 40px; width: 40px; font-size: 22px; border-color: transparent; }
 .map-scene-help { padding: 10px 12px; margin: 0; font-size: 12px; line-height: 18px; color: var(--muted); }
+.map-scene-label { padding: 10px 12px; margin: 0; border-top: 1px solid var(--line); background: #eaf1f9; color: #234e78; font-size: 13px; line-height: 20px; }
 .map-scene-fallback { min-height: 320px; height: 100%; padding: 32px 24px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px; }
 .map-scene-fallback p { max-width: 420px; margin: 0; }
 @media (max-width: 600px) {
