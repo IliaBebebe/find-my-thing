@@ -5,6 +5,7 @@ import { validateMap } from '../../shared/room-map.js'
 import { defaultLabelMarker, labelStickerHint } from '../../shared/label-marker.js'
 import Plan from './Plan.jsx'
 import NewPlan from './NewPlan.jsx'
+import StorageSetup from './StorageSetup.jsx'
 import { MapInspector, MapTree } from './MapInspector.jsx'
 import { findEntity, geometry, newFloor, rebaseGeometry, rootFurniture, withInventory } from './map-model.js'
 import { scenePlacement } from './scene-model.js'
@@ -34,6 +35,8 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
   const [sceneUnavailable, setSceneUnavailable] = useState(false)
   const [editing, setEditing] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [setup, setSetup] = useState(null)
+  const [setupFocus, setSetupFocus] = useState(0)
   const [tool, setTool] = useState('select')
   const [presetId, setPresetId] = useState('')
   const [expanded, setExpanded] = useState(false)
@@ -73,6 +76,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     ? { ...savedEntry, name: selected.entity.name } : savedEntry
   const targetId = entry?.target?.id || selected?.entity.id || selection?.id
   const drawing = useRef(null)
+  const inspector = useRef(null)
   useEffect(() => {
     if (!activeFloor || editing) return
     try { localStorage.setItem('find-my-thing-floor', activeFloor.id) } catch { /* Storage may be disabled. */ }
@@ -83,8 +87,11 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     }
   }, [focus.key])
 
-  useEffect(() => { onDirty(dirty || itemDirty) }, [dirty, itemDirty, onDirty])
+  useEffect(() => { onDirty(dirty || itemDirty || Boolean(setup)) }, [dirty, itemDirty, setup, onDirty])
   useEffect(() => () => { searchRequest.current?.abort(); mapRequest.current++; onDirty(false) }, [onDirty])
+  useEffect(() => {
+    if (setupFocus) inspector.current?.focus()
+  }, [setupFocus])
 
   const install = useCallback((latest) => {
     if (current.current.saved?.snapshotRevision > latest.snapshotRevision) return
@@ -307,6 +314,30 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
     setMessage('')
   }
 
+  function openSetup() {
+    if (offline || !discardItemForm()) return
+    const furnitureId = rootFurniture(saved, selection?.id)
+    const furniture = saved.furniture.find((object) => object.id === furnitureId)
+    const roomId = furniture?.roomId || (selected?.key === 'rooms' ? selected.entity.id : null)
+    setSetup({ base: saved, preferred: [activeFloor?.id, roomId, furnitureId, selection?.id] })
+  }
+
+  function finishSetup(latest, id, floor, created) {
+    mapRequest.current++
+    searchRequest.current?.abort()
+    install(latest)
+    setFloorId(floor)
+    setView('plan')
+    setQuery('')
+    setSearching(false)
+    const result = latest.searchIndex.find((value) => value.id === id)
+    setTarget(result || { id, floorId: floor }, latest, false)
+    setExpanded(true)
+    setSetup(null)
+    setMessage(created ? 'Сохранено.' : '')
+    setSetupFocus((value) => value + 1)
+  }
+
   function reset() {
     if (dirty && !window.confirm('Сбросить несохранённые изменения карты?')) return
     const base = conflict || saved
@@ -497,7 +528,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
 
   return <section className="room-map no-print">
     <header className="map-header">
-      <div><h1>{activeFloor?.name || 'Карта хранения'}</h1><p>{model.name || 'Карта хранения'} · {editing ? 'Черновик общей карты' : 'Общая карта'}{offline && cachedAt && ` · Снимок от ${new Date(cachedAt).toLocaleString('ru-RU')}, версия ${saved.snapshotRevision}`}</p></div>
+      <div><h1>{activeFloor?.name || 'Карта хранения'}</h1>{(editing || offline && cachedAt) && <p>{editing ? 'Черновик плана' : `Снимок от ${new Date(cachedAt).toLocaleString('ru-RU')}`}</p>}</div>
       <div className="map-actions">
         {editing ? <>
           <button type="button" className="secondary" disabled={!history.undo.length || saving || previewLatest} onClick={goBack}>Отменить действие</button>
@@ -505,12 +536,13 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
           <button type="button" className="secondary" disabled={saving} onClick={reset}>Сбросить черновик</button>
           <button type="button" className="primary" disabled={!dirty || saving || offline || previewLatest} onClick={save}>{saving ? 'Сохраняем…' : 'Сохранить'}</button>
         </> : activeFloor && <>
-          <button type="button" className="secondary" onClick={beginEdit}>Редактировать</button>
-          <button type="button" className="primary" onClick={() => setCreating(true)}>Нарисовать квартиру</button>
+          <button type="button" className="primary" onClick={openSetup} disabled={offline}>Добавить место</button>
+          <button type="button" className="secondary" onClick={beginEdit}>Редактировать план</button>
         </>}
       </div>
     </header>
     {creating && <NewPlan model={model} onCreate={createPlan} onCancel={() => setCreating(false)} />}
+    {setup && <StorageSetup {...setup} offline={offline} onClose={() => setSetup(null)} onFinish={finishSetup} onRefresh={reload} />}
     {message && <div className="map-notice" role="status">{message}</div>}
     {offline && <div className="map-notice" role="status">Офлайн-просмотр. Сохранение и перенос станут доступны после подключения.</div>}
     {saveError && <div className="map-notice map-error" role="alert">{saveError}</div>}
@@ -521,9 +553,9 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
         <button className="secondary" onClick={transferDraft}>Перенести мои правки</button>
       </div>
     </div>}
-    <div className="map-command-bar">
+    {(activeFloor || model.searchIndex.length > 0) && <div className="map-command-bar">
       <div className="map-actions">
-        {activeFloor && <label className="map-floor">Этаж <select value={activeFloor.id} onChange={(event) => changeFloor(event.target.value)}>{floors.map((floor) => <option key={floor.id} value={floor.id}>{floor.name}</option>)}</select></label>}
+        {activeFloor && (floors.length > 1 || editing) && <label className="map-floor">План <select value={activeFloor.id} onChange={(event) => changeFloor(event.target.value)}>{floors.map((floor) => <option key={floor.id} value={floor.id}>{floor.name}</option>)}</select></label>}
         {editing && !previewLatest && <button className="secondary" disabled={saving} onClick={addFloor}>Добавить этаж</button>}
         {activeFloor && <div className="segmented-control" role="group" aria-label="Вид карты">
           <button className={view === 'plan' ? 'active' : ''} aria-pressed={view === 'plan'} onClick={() => setView('plan')}>План</button>
@@ -540,7 +572,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
         }} />
         <button className="primary" type="submit">Найти</button>
       </form>
-    </div>
+    </div>}
     {searching && <p className="map-search-status" role="status">Ищем…</p>}
     {searchError && <p className="map-search-status map-error" role="alert">{searchError}</p>}
     {search && <div className="map-matches">
@@ -552,24 +584,19 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
       <div className="map-drawing" ref={drawing}>
         {sceneUnavailable && <p className="map-notice" role="status">3D недоступно. План и список мест доступны ниже.</p>}
         {!activeFloor ? <div className="map-empty">
-          <h2>План ещё не создан</h2>
-          <p>Добавьте этаж и нарисуйте первую комнату.</p>
-          <button className="primary" onClick={() => setCreating(true)}>Создать план</button>
+          <h2>Создайте первую квартиру</h2>
+          <p>Добавьте комнату, мебель и место для вещей.</p>
+          <button className="primary" onClick={openSetup} disabled={offline}>Создать квартиру</button>
+          <button className="text-button" onClick={() => setCreating(true)}>Нарисовать план вручную</button>
         </div> : view === '3d' ? <SceneBoundary onUnavailable={noScene}>
           <Suspense fallback={<div className="map-empty" role="status">Загружаем 3D…</div>}>
             <Scene {...sceneProps} marker={marker} onUnavailable={noScene} />
           </Suspense>
         </SceneBoundary> : <Plan key={activeFloor.id} {...sceneProps} marker={marker} tool={tool} presetId={presetId} onToolChange={setTool} onPresetChange={setPresetId} />}
-        {activeFloor && <details className="map-number-help">
-          <summary>Как читать номера и подсветку</summary>
-          <p>Синий контур отмечает выбранную мебель. У вещи подсвечивается её полка, секция или ящик. Номер у метки принадлежит самой вещи.</p>
-          <p>Шкафы, секции, полки, ящики и вещи получают номера из одной очереди при сохранении. Автоматический номер идёт за наибольшим в реестре. После переноса он сохраняется, после удаления остаётся в архиве.</p>
-          <p>В названии «Полка 1 №7» первая цифра обозначает ярус в шкафу. Для поиска и QR используйте №7. Выберите объект и нажмите «Где наклеить».</p>
-        </details>}
       </div>
-      <aside className="map-side" aria-label="Выбранный объект и места хранения">
-        <button className="secondary map-toggle-inspector" aria-expanded={expanded} aria-controls="map-inspector" onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть панель' : 'Объект и места хранения'}</button>
-        <div className={`map-inspector${expanded ? ' is-expanded' : ''}`} id="map-inspector">
+      {(activeFloor || selection) && <aside className="map-side" aria-label="Выбранный объект и места хранения">
+        <button className="secondary map-toggle-inspector" aria-expanded={expanded} aria-controls="map-inspector" onClick={() => setExpanded(!expanded)}>{expanded ? 'Свернуть панель' : 'Места хранения'}</button>
+        <div className={`map-inspector${expanded ? ' is-expanded' : ''}`} id="map-inspector" ref={inspector} tabIndex={-1}>
           {selection && !isActive(entry) && !selected && entry ? <div className="map-selection" aria-live="polite">
             <h2>№{entry.number}</h2><p>{statusText[entry.status]}</p>
             {entry.status === 'reserved' && <button className="secondary" onClick={() => onOpenBox(entry.number)}>Открыть ящик</button>}
@@ -579,7 +606,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
             onRequestEdit={beginEdit} onFloorChange={(id) => setFloorId(id)} />}
           <MapTree model={model} floor={activeFloor} selectedId={selection?.id} onSelect={(id) => select(id, true)} />
         </div>
-      </aside>
+      </aside>}
     </div>
   </section>
 }

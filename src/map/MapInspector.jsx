@@ -4,7 +4,7 @@ import { TYPES, addressText, inventoryTitle } from '../inventory.js'
 import { MATERIALS, canContainPlaces, copyFurniture, normalizeRotation, roomPoints, wallPoints } from '../../shared/room-map.js'
 import { createPlace, descendants, patchEntity } from './map-model.js'
 import LabelPlacementGuide from './LabelPlacementGuide.jsx'
-import { defaultLabelMarker, labelFaceHint } from '../../shared/label-marker.js'
+import { defaultLabelMarker, labelFaceHint, labelStickerHint } from '../../shared/label-marker.js'
 
 const fieldLabels = { title: 'Название', category: 'Категория', owner: 'Владелец', size: 'Размер', details: 'Описание' }
 const labelFaces = [['front', 'Передняя грань'], ['left', 'Левая грань'], ['right', 'Правая грань'], ['top', 'Верхняя грань']]
@@ -276,7 +276,8 @@ export function MapInspector({ model, selected, entry, sticker, setSticker, show
     {display ? <>
       <div className="map-selection-title"><div aria-live="polite">
         <h2>{inventoryTitle(display)}</h2>
-        {entry && <><p className="map-object-type">{TYPES[entry.type] || entry.type}</p><p>{addressText(entry.address) || 'Место не назначено'}</p></>}
+        {entry && <><p className="map-object-type">{TYPES[entry.type] || entry.type}</p><p>{key === 'places' || key === 'furniture'
+          ? entryPath(entry) : addressText(entry.address) || 'Место не назначено'}</p></>}
         {unsavedPlace && !portable && <p>Номер и QR появятся после сохранения карты</p>}
         {!entry && entity && editing && entity.id.startsWith('new-') && !unsavedPlace && <p>Новый объект</p>}
       </div><button className="text-button" onClick={onClose}>Закрыть</button></div>
@@ -294,10 +295,19 @@ export function MapInspector({ model, selected, entry, sticker, setSticker, show
           setDestination(key === 'boxes' && entity.placeId ? { type: 'place', id: entity.placeId } : entity.target)
           setMoving(true)
         }}>{entry?.placementStatus === 'placed' ? 'Переместить' : 'Назначить место'}</button>}
-        {display.number && !offline && <button className="secondary" disabled={busy} onClick={() => perform(() => showSticker(display))}>Где наклеить</button>}
-        {display.number && <button className="secondary" onClick={() => onLabels([display.number])}>Печать наклейки</button>}
-        {numbers.length > 1 && <button className="secondary" onClick={() => onLabels(numbers)}>Наклейки мест шкафа</button>}
       </div>}
+      {display.number && !itemForm && <section className="map-object-label" aria-label="QR выбранного объекта">
+        <strong>QR {inventoryTitle(display)}</strong>
+        <p>Куда клеить: {labelStickerHint(display.type, entity?.labelMarker)}</p>
+        <div className="map-actions">
+          <button className="secondary" onClick={() => onLabels([display.number])}>Печать наклейки</button>
+          {!offline && <button className="text-button" disabled={busy} onClick={() => perform(() => showSticker(display))}>Где наклеить</button>}
+        </div>
+        {numbers.length > 1 && <details>
+          <summary>Наклейки для нескольких мест</summary>
+          <button className="text-button" onClick={() => onLabels(numbers)}>Все наклейки внутри {key === 'places' ? 'секции' : 'мебели'}</button>
+        </details>}
+      </section>}
       {moving && inventory && !itemForm && <form className="map-placement" onSubmit={(event) => {
         event.preventDefault()
         perform(async () => { await move(inventory, destination); setMoving(false) })
@@ -315,7 +325,7 @@ export function MapInspector({ model, selected, entry, sticker, setSticker, show
       </>}
     </> : <h2>Места хранения</h2>}
     {itemForm ? <ItemForm key={itemForm.id || 'new'} model={model} item={itemForm} onSave={saveItem} onCancel={discardItemForm} onDirty={onItemDirty} offline={offline} fileToPhoto={fileToPhoto} />
-      : !offline && (!entity || ['furniture', 'places', 'boxes', 'items'].includes(key)) && (!unsavedPlace || portable && linkedBox) && <button className="secondary" onClick={() => setItemForm({ target: portable && linkedBox
+      : !offline && (!entity || ['furniture', 'places', 'boxes'].includes(key)) && (!unsavedPlace || portable && linkedBox) && <button className={entity?.number ? 'primary' : 'secondary'} onClick={() => setItemForm({ target: portable && linkedBox
         ? { id: linkedBox.id, type: 'box' } : entity?.number && (key === 'furniture' || key === 'places' || key === 'boxes')
           ? { id: entity.id, type: key === 'boxes' ? 'box' : 'place' } : null })}>Добавить предмет</button>}
     {editing && !entity && <TextField label="Название карты" value={model.name} onChange={(name) => onChange({ ...model, name })} />}
@@ -379,7 +389,7 @@ export function MapTree({ model, floor, selectedId, onSelect }) {
   const matching = filter.trim() && (model.searchIndex || []).filter((entry) => entry.status === 'active' && (contains(entry) || addressText(entry.address).toLocaleLowerCase('ru-RU').includes(filter.toLocaleLowerCase('ru-RU').trim())))
   return <div className="map-tree">
     <h3>{floor?.name || 'Инвентарь'}</h3>
-    <label className="map-field"><span>Фильтр мест</span><input placeholder="Название или номер" value={filter} onChange={(event) => setFilter(event.target.value)} /></label>
+    {model.furniture.length + model.places.length > 8 && <label className="map-field"><span>Фильтр мест</span><input placeholder="Название или номер" value={filter} onChange={(event) => setFilter(event.target.value)} /></label>}
     {matching ? <ul className="map-tree-list">{matching.slice(0, 100).map((entry) => <li key={entry.id}>{select(entry)}<small>{addressText(entry.address)}</small></li>)}</ul> : <>
       {floor && <div className="map-actions">{select(floor)}</div>}
       {roomList.map((room) => <details className="map-tree-group" key={room.id} open>

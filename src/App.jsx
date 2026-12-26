@@ -799,9 +799,9 @@ export default function App() {
     if (activeView === 'help') window.scrollTo(0, 0)
   }
 
-  const navButton = (view, name, Icon, utility = false) => (
+  const navButton = (view, name, Icon) => (
     <button key={view} aria-current={activeView === view ? 'page' : undefined}
-      className={`${activeView === view ? 'active' : ''}${utility ? ' tab-utility' : ''}`}
+      className={activeView === view ? 'active' : ''}
       type="button" onClick={() => navigate(view)}>
       <Icon size={18} aria-hidden="true" /> {name}
     </button>
@@ -832,19 +832,16 @@ export default function App() {
       </header>
 
       <nav className="tabs no-print" aria-label="Основная навигация">
-        {navButton('home', 'Мои ящики', Box)}
-        {navButton('box', 'Ящик', Box, true)}
+        {navButton('home', 'Вещи', Box)}
         {mapSupported && navButton('map', 'Карта', MapIcon)}
-        {navButton('list', 'Список', List, true)}
         {navButton('labels', 'Наклейки', QrCode)}
-        {navButton('print', 'Таблица', FileText, true)}
         <a href="/help" aria-label="Инструкция" className={activeView === 'help' ? 'active' : ''} aria-current={activeView === 'help' ? 'page' : undefined}
           target={dirty ? '_blank' : undefined} rel={dirty ? 'noopener' : undefined} title={dirty ? 'Инструкция откроется в новой вкладке, чтобы сохранить черновик' : undefined} onClick={(event) => {
           if (dirty || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.defaultPrevented) return
           event.preventDefault()
           navigate('help')
         }}><BookOpen size={18} aria-hidden="true" /><span>Инструк&shy;ция</span></a>
-        <details ref={moreTabs} className="mobile-tabs-more" onBlur={(event) => {
+        <details ref={moreTabs} className="tabs-more" onBlur={(event) => {
           if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
         }} onKeyDown={(event) => {
           if (event.key === 'Escape' && event.currentTarget.open) {
@@ -854,7 +851,7 @@ export default function App() {
           }
         }}>
           <summary className={secondaryTabs.some(({ view }) => view === activeView) ? 'active' : ''}><MoreHorizontal size={18} aria-hidden="true" /> Ещё</summary>
-          <div className="mobile-tabs-menu">
+          <div className="tabs-menu">
             {secondaryTabs.map(({ view, name, Icon }) => navButton(view, name, Icon))}
           </div>
         </details>
@@ -873,7 +870,7 @@ export default function App() {
       {activeView === 'notfound' && <section className="empty-state"><Package size={40} /><h1>Здесь пока ничего нет</h1><p>Проверьте адрес или вернитесь к своим ящикам.</p><button className="primary" onClick={() => navigate('home')}>К моим ящикам</button></section>}
       {activeView === 'home' && (
         <section className="home-screen no-print">
-          <div className="collection-intro"><div><h1>Всё на своём месте.</h1><p>Найдите нужную вещь, не открывая каждый ящик.</p></div><span className="collection-total"><strong>{boxes.length}</strong> ящиков <span>/</span> <strong>{boxes.reduce((count, box) => count + box.items.length, 0)}</strong> предметов</span></div>
+          <div className="collection-intro"><h1>Мои вещи</h1>{mapSupported && (boxes.length > 0 || query) && <button className="secondary" type="button" onClick={() => navigate('map')}>Открыть карту хранения</button>}</div>
           <div className="find-toolbar"><label className="search-box home-search">
             <Search size={20} />
             <input aria-label="Поиск по вещам" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Название, описание, владелец…" />
@@ -888,10 +885,16 @@ export default function App() {
               </li>)}
             </ul> : <p className="empty-state">Совпадений нет.</p>}
           </> : <>
-          <div className="section-heading"><h2>{query ? 'Результаты поиска' : 'Мои ящики'} <span className="count-badge">{filtered.length}</span></h2><button className="text-button" onClick={() => navigate('list')}>Весь список <ArrowUpRight size={16} /></button></div>
-          {loading ? <div className="collection-grid" role="status" aria-label="Загрузка ящиков">{[1, 2, 3].map((id) => <div className="card-skeleton" key={id}><span /><span /><span /></div>)}</div> : filtered.length ? <div className="collection-grid">{filtered.map((box) => <button className="storage-card" key={box.box_id} onClick={() => openBox(box.box_id, 'view')}><div className="card-photo"><ItemPhoto item={getPhotoItem(box)} boxId={box.box_id} variant="large" /><span className="box-number">№ {box.box_id}</span></div><div className="card-body"><div className="card-title"><h3>Ящик {box.box_id}</h3><ArrowUpRight size={18} /></div><p>{getItemTitles(box.items) || 'Пока без вещей'}</p><div className="card-meta"><span>{box.items.length} предм.</span>{box.items.some((item) => item.owner) && <span>{[...new Set(box.items.map((item) => item.owner).filter(Boolean))].join(', ')}</span>}</div></div></button>)}</div> : <div className="empty-state"><Package size={40} /><h2>{query ? 'Ничего не нашлось' : 'У каждой вещи будет своё место'}</h2><p>{query ? 'Попробуйте другое название, описание или имя владельца.' : 'Создайте первый ящик и добавьте вещи. Его можно будет открыть по QR на наклейке.'}</p><button className="secondary" disabled={offline} onClick={query ? () => setQuery('') : startNewBox}>{query ? 'Сбросить поиск' : 'Создать ящик'}</button></div>}
+          {(query || filtered.length > 0) && <div className="section-heading"><h2>{query ? 'Результаты поиска' : 'Мои ящики'} <span className="count-badge">{filtered.length}</span></h2></div>}
+          {loading ? <div className="collection-grid" role="status" aria-label="Загрузка ящиков">{[1, 2, 3].map((id) => <div className="card-skeleton" key={id}><span /><span /><span /></div>)}</div> : filtered.length ? <div className="collection-grid">{filtered.map((box) => <button className="storage-card" key={box.box_id} onClick={() => openBox(box.box_id, 'view')}><div className="card-photo"><ItemPhoto item={getPhotoItem(box)} boxId={box.box_id} variant="large" /><span className="box-number">№ {box.box_id}</span></div><div className="card-body"><div className="card-title"><h3>Ящик {box.box_id}</h3><ArrowUpRight size={18} /></div><p>{getItemTitles(box.items) || 'Пока без вещей'}</p><div className="card-meta"><span>{box.items.length} предм.</span>{box.items.some((item) => item.owner) && <span>{[...new Set(box.items.map((item) => item.owner).filter(Boolean))].join(', ')}</span>}</div></div></button>)}</div> : <div className="empty-state">
+            <h2>{query ? 'Ничего не нашлось' : 'В каталоге пока нет ящиков'}</h2>
+            <p>{query ? 'Попробуйте другое название или номер.' : mapSupported ? 'Добавьте место на карте, чтобы записать вещи на полке или в шкафу.' : 'Создайте первый ящик и запишите его содержимое.'}</p>
+            {query ? <button className="secondary" onClick={() => setQuery('')}>Сбросить поиск</button>
+              : <button className="primary" disabled={!mapSupported && offline} onClick={mapSupported ? () => navigate('map') : startNewBox}>
+                {mapSupported ? 'Настроить хранение' : 'Создать ящик'}
+              </button>}
+          </div>}
           </>}
-          <div className="storage-tip"><QrCode size={22} /><p><strong>Наклейка — короткий путь к вещам.</strong><br />Сканируйте QR, чтобы открыть запись.</p><button className="text-button" onClick={() => navigate('labels')}>Напечатать QR <ArrowUpRight size={16} /></button></div>
         </section>
       )}
 

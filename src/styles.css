@@ -28,7 +28,10 @@ a { color: var(--blue); }
 .tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 16px; margin-bottom: 32px; width: fit-content; }
 .tabs :is(button, a, summary) { display: flex; align-items: center; justify-content: center; gap: 8px; background: transparent; border: 0; border-radius: 8px; padding: 12px 24px; color: var(--muted); font-size: 14px; line-height: 20px; font-weight: 600; min-height: 48px; white-space: nowrap; text-decoration: none; }
 .tabs .active { background: #eaf1f9; color: #214f7c; }
-.mobile-tabs-more { display: none; }
+.tabs-more { position: relative; min-width: 0; }
+.tabs-more summary { cursor: pointer; }
+.tabs-menu { position: absolute; z-index: 20; right: 0; top: calc(100% + 6px); width: min(224px, calc(100vw - 16px)); padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: white; box-shadow: 0 8px 24px #23334820; }
+.tabs-menu button { justify-content: flex-start; width: 100%; }
 .primary, .secondary, .danger, .icon-button, .ai-button, .scan-cta, .install-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; min-height: 48px; padding: 8px 12px; font-size: 16px; line-height: 24px; font-weight: 600; }
 .primary, .scan-cta { color: #fff; background: var(--blue); border-color: var(--blue); }
 .secondary, .icon-button { background: #fff; color: var(--ink); }
@@ -37,10 +40,6 @@ a { color: var(--blue); }
 .text-button { display: inline-flex; align-items: center; gap: 8px; padding: 8px 0; background: none; border: 0; color: var(--blue); font-size: 14px; line-height: 20px; font-weight: 600; }
 .home-screen { padding-top: 16px; }
 .collection-intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 32px; }
-.collection-intro p { color: var(--muted); margin: 12px 0 0; }
-.collection-total { font-size: 14px; line-height: 20px; color: var(--muted); white-space: nowrap; }
-.collection-total strong { color: var(--ink); font-size: 18px; line-height: 28px; }
-.collection-total > span { margin: 0 8px; color: #a9b5c4; }
 .find-toolbar { display: grid; grid-template-columns: 1fr auto; gap: 12px; margin-bottom: 40px; }
 .search-box { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px; min-width: 0; color: var(--muted); }
 .search-box > svg { flex-shrink: 0; }
@@ -70,11 +69,6 @@ textarea { resize: vertical; }
 .card-body p { font-size: 14px; line-height: 20px; margin: 8px 0 24px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 40px; overflow-wrap: anywhere; }
 .card-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 16px; color: var(--muted); }
 .card-meta span:first-child { padding: 4px 8px; border-radius: 6px; background: #f1f4f8; }
-.storage-tip { display: flex; align-items: center; gap: 16px; padding: 24px; background: #e8eef6; border-radius: 12px; margin-top: 32px; }
-.storage-tip > svg { flex-shrink: 0; color: var(--blue); }
-.storage-tip p { margin: 0; color: #586c84; font-size: 14px; line-height: 20px; }
-.storage-tip strong { color: #334b66; }
-.storage-tip .text-button { margin-left: auto; flex-shrink: 0; }
 .panel, .print-surface { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 24px; min-width: 0; }
 .panel-title { margin-bottom: 24px; flex-wrap: wrap; }
 .panel-title > svg { color: var(--blue); }
@@ -177,16 +171,12 @@ textarea { resize: vertical; }
   .top-actions { gap: 8px; }
   .top-actions .icon-button { height: 40px; min-height: 40px; width: 40px; }
   .tabs { position: fixed; bottom: 0; left: 0; right: 0; width: 100%; max-width: none; border-radius: 16px 16px 0 0; padding: 8px 4px max(8px, env(safe-area-inset-bottom)); margin: 0; z-index: 20; background: #fffffff5; backdrop-filter: blur(16px); display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 2px; }
-  .tabs > :is(button, a), .mobile-tabs-more summary { flex-direction: column; padding: 8px 2px; gap: 4px; min-height: 64px; font-size: 11px; line-height: 14px; white-space: normal; text-align: center; }
-  .tabs > .tab-utility { display: none; }
-  .mobile-tabs-more { display: block; min-width: 0; }
-  .mobile-tabs-more summary { cursor: pointer; }
-  .mobile-tabs-menu { position: absolute; right: 8px; bottom: calc(100% + 6px); width: min(224px, calc(100vw - 16px)); padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: white; box-shadow: 0 8px 24px #23334820; }
-  .mobile-tabs-menu button { justify-content: flex-start; width: 100%; }
+  .tabs > :is(button, a), .tabs-more summary { flex-direction: column; padding: 8px 2px; gap: 4px; min-height: 64px; font-size: 11px; line-height: 14px; white-space: normal; text-align: center; }
+  .tabs-more { position: static; }
+  .tabs-menu { right: 8px; top: auto; bottom: calc(100% + 6px); }
   h1 { font-size: 30px; line-height: 36px; }
   .home-screen { padding-top: 8px; }
   .collection-intro { display: grid; gap: 16px; margin-bottom: 24px; }
-  .collection-intro p { font-size: 14px; line-height: 20px; max-width: 320px; }
   .find-toolbar { grid-template-columns: 1fr; margin-bottom: 32px; }
   .search-box { padding: 4px 12px; }
   .scan-cta { min-height: 48px; padding: 8px 12px; }
@@ -197,9 +187,6 @@ textarea { resize: vertical; }
   .card-body p { font-size: 12px; line-height: 16px; min-height: 32px; margin-bottom: 16px; }
   .box-number { top: 8px; left: 8px; font-size: 12px; line-height: 16px; }
   .card-photo .empty svg { width: 48px; height: 48px; }
-  .storage-tip { padding: 16px; gap: 12px; flex-wrap: wrap; }
-  .storage-tip p { flex: 1; }
-  .storage-tip .text-button { margin-left: 32px; }
   .box-workspace { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .box-heading { font-size: 12px; line-height: 16px; }
   .panel, .print-surface { padding: 16px; border-radius: 12px; }

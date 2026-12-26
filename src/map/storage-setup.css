@@ -1,0 +1,15 @@
+.storage-setup { width: min(520px, 100vw - 24px); max-width: none; }
+.storage-setup > :not(:first-child) { margin-top: 16px; }
+.storage-setup h2 { margin-top: 16px; }
+.storage-setup .setup-address { margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; }
+.setup-steps { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 0 0 12px; margin: 0; border-bottom: 1px solid var(--line); list-style: none; }
+.setup-steps li { display: inline-flex; gap: 5px; align-items: center; color: #53667c; font-size: 13px; }
+.setup-steps span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #eaf1f9; }
+.setup-steps [aria-current] { color: var(--blue); font-weight: 800; }
+.setup-steps [aria-current] span { color: white; background: var(--blue); }
+.storage-setup fieldset { gap: 12px; }
+.storage-setup .map-fields { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); }
+.setup-switch { justify-self: start; min-height: 44px; }
+.setup-sizes summary { padding-block: 10px; cursor: pointer; color: var(--blue); font-size: 14px; font-weight: 700; }
+.setup-actions { border-top: 1px solid var(--line); padding-top: 14px; }
+.setup-actions .text-button { min-height: 44px; padding-inline: 8px; }

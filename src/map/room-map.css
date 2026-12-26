@@ -12,6 +12,7 @@
 .map-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; flex: 0 1 345px; }
 .map-search-status { margin: 8px 0; }
 .map-workbench { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 320px); align-items: start; gap: 16px; }
+.map-workbench:not(:has(.map-side)) { grid-template-columns: minmax(0, 1fr); }
 .map-drawing { min-width: 0; }
 .map-size-help { color: #53667c; font-size: 13px; line-height: 19px; margin: 0; }
 .map-side { background: white; border: 1px solid var(--map-edge); border-radius: 12px; overflow-wrap: anywhere; }
@@ -21,16 +22,17 @@
 .map-new-plan fieldset { display: grid; border: 0; padding: 0; margin: 0; min-width: 0; }
 .map-new-plan legend { font-weight: 700; font-size: 15px; }
 .map-new-plan .map-checkbox { min-height: 42px; }
-.map-new-plan p, .map-number-help p { margin: 0; font-size: 14px; line-height: 21px; }
-.map-number-help { font-size: 14px; color: var(--blue); }
-.map-number-help summary { cursor: pointer; font-weight: 700; padding-block: 14px; }
-.map-number-help p { margin-bottom: 8px; max-width: 70ch; color: var(--ink); }
+.map-new-plan p { margin: 0; font-size: 14px; line-height: 21px; }
 .map-inspector, .map-selection > *, .map-tree > *, .map-field > *, .map-new-plan form > * { min-width: 0; }
 .map-selection { display: grid; gap: 12px; padding: 16px; }
 .map-selection-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .map-selection-title > div { min-width: 0; overflow-wrap: anywhere; }
 .map-selection-title .text-button { flex-shrink: 0; }
 .map-selection-title .map-object-type { font-size: 13px; line-height: 18px; }
+.map-object-label { display: grid; gap: 6px; padding: 10px 12px; background: var(--map-board); border: 1px solid var(--map-edge); border-radius: 8px; }
+.map-object-label p, .map-object-label summary { font-size: 13px; margin: 0; color: #53667c; }
+.map-object-label summary { cursor: pointer; padding-block: 6px; }
+.map-selection > .map-actions:empty { display: none; }
 .map-notice { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); background: #eaf1f9; border-radius: 8px; font-size: 14px; overflow-wrap: anywhere; }
 .map-notice .map-actions { margin-top: 8px; }
 .map-error { color: #962e20; }
@@ -59,7 +61,8 @@
 .map-matches { background: white; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 12px; padding: 8px; max-height: 310px; overflow: auto; }
 .map-matches button { display: grid; text-align: left; padding: 8px; width: 100%; border-bottom: 1px solid var(--line); gap: 2px; color: var(--ink); }
 .map-matches span { font-size: 13px; color: var(--muted); }
-.map-empty { min-height: 330px; background: var(--map-board); border: 1px solid var(--map-edge); border-radius: 12px; display: grid; place-content: center; justify-items: center; text-align: center; padding: 18px; }
+.map-empty { min-height: 280px; background: var(--map-board); border: 1px solid var(--map-edge); border-radius: 12px; display: grid; place-content: center; justify-items: center; text-align: center; gap: 10px; padding: 18px; }
+.map-empty p { margin: 0; }
 .map-start { margin-bottom: 16px; }
 .map-toggle-inspector { display: none; }
 .label-tools { display: grid; gap: 12px; margin-bottom: 16px; }
