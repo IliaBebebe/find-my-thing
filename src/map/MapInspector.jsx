@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import DescriptionAssistant from '../DescriptionAssistant.jsx'
 import { request } from '../api.js'
 import { TYPES, addressText, inventoryTitle } from '../inventory.js'
 import { MATERIALS, canContainPlaces, copyFurniture, normalizeRotation, roomPoints, wallPoints } from '../../shared/room-map.js'
@@ -58,7 +59,7 @@ function PlacementPicker({ model, value, onChange, boxes = false, excludedId }) 
   </div>
 }
 
-function ItemForm({ model, item, onSave, onCancel, onDirty, offline, fileToPhoto }) {
+function ItemForm({ model, item, onSave, onCancel, onDirty, offline, fileToPhoto, aiEnabled }) {
   const [fields, setFields] = useState(() => Object.fromEntries([...Object.keys(fieldLabels), 'photo'].map((key) => [key, item[key] || ''])))
   const [target, setTarget] = useState(item.target || null)
   const [busy, setBusy] = useState(false)
@@ -90,6 +91,8 @@ function ItemForm({ model, item, onSave, onCancel, onDirty, offline, fileToPhoto
         catch { setError('Не удалось прочитать фото. Попробуйте другой файл.') }
         finally { setBusy(false) }
       }} /></label>
+      <DescriptionAssistant photo={fields.photo} details={fields.details} onApply={(value) => setField('details', value)}
+        enabled={aiEnabled} offline={offline} locked={busy} />
       <div className="map-actions"><button className="primary" type="submit" disabled={offline}>Сохранить предмет</button><button className="secondary" type="button" onClick={onCancel}>Отмена</button></div>
     </fieldset>
     {error && <p role="alert" className="map-error">{error}</p>}
@@ -240,7 +243,7 @@ function FurnitureTreeBranch({ value, active, selected, onSelect, children }) {
 
 export function MapInspector({ model, selected, entry, sticker, setSticker, showSticker, issues,
   editing, offline, itemForm, setItemForm, onItemDirty, discardItemForm, saveItem, move, onChange, onSelect, onClose, onOpenBox,
-  onLabels, fileToPhoto, onFloorChange,
+  onLabels, fileToPhoto, aiEnabled, onFloorChange,
 }) {
   const [moving, setMoving] = useState(false)
   const [destination, setDestination] = useState(null)
@@ -324,7 +327,7 @@ export function MapInspector({ model, selected, entry, sticker, setSticker, show
         }} />}
       </>}
     </> : <h2>Места хранения</h2>}
-    {itemForm ? <ItemForm key={itemForm.id || 'new'} model={model} item={itemForm} onSave={saveItem} onCancel={discardItemForm} onDirty={onItemDirty} offline={offline} fileToPhoto={fileToPhoto} />
+    {itemForm ? <ItemForm key={itemForm.id || 'new'} model={model} item={itemForm} onSave={saveItem} onCancel={discardItemForm} onDirty={onItemDirty} offline={offline} fileToPhoto={fileToPhoto} aiEnabled={aiEnabled} />
       : !offline && (!entity || ['furniture', 'places', 'boxes'].includes(key)) && (!unsavedPlace || portable && linkedBox) && <button className={entity?.number ? 'primary' : 'secondary'} onClick={() => setItemForm({ target: portable && linkedBox
         ? { id: linkedBox.id, type: 'box' } : entity?.number && (key === 'furniture' || key === 'places' || key === 'boxes')
           ? { id: entity.id, type: key === 'boxes' ? 'box' : 'place' } : null })}>Добавить предмет</button>}

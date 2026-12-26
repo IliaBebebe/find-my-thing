@@ -865,7 +865,7 @@ export default function App() {
         <UserGuide mapSupported={mapSupported} offline={offline || loading} onOpen={navigate} onNewBox={startNewBox} onScan={() => setScannerOpen(true)} />
       </Suspense>}
       {activeView === 'map' && <Suspense fallback={<p role="status">Загружаем карту…</p>}>
-        <RoomMap key={mapInstance} jump={mapJump} onDirty={setMapDirty} onOpenBox={(number) => openBox(number)} onLabels={(labels) => navigate('labels', { labels })} fileToPhoto={fileToPhoto} onInventoryChange={() => loadBoxes().catch(() => {})} />
+        <RoomMap key={mapInstance} jump={mapJump} onDirty={setMapDirty} onOpenBox={(number) => openBox(number)} onLabels={(labels) => navigate('labels', { labels })} fileToPhoto={fileToPhoto} aiEnabled={aiEnabled} onInventoryChange={() => loadBoxes().catch(() => {})} />
       </Suspense>}
       {activeView === 'notfound' && <section className="empty-state"><Package size={40} /><h1>Здесь пока ничего нет</h1><p>Проверьте адрес или вернитесь к своим ящикам.</p><button className="primary" onClick={() => navigate('home')}>К моим ящикам</button></section>}
       {activeView === 'home' && (

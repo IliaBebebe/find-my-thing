@@ -21,7 +21,7 @@ class SceneBoundary extends Component {
   render() { return this.state.failed ? null : this.props.children }
 }
 
-export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhoto, onInventoryChange }) {
+export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhoto, aiEnabled, onInventoryChange }) {
   const [saved, setSaved] = useState(null)
   const [draft, setDraft] = useState(null)
   const [history, setHistory] = useState({ undo: [], redo: [] })
@@ -602,7 +602,7 @@ export default function RoomMap({ jump, onDirty, onOpenBox, onLabels, fileToPhot
             {entry.status === 'reserved' && <button className="secondary" onClick={() => onOpenBox(entry.number)}>Открыть ящик</button>}
           </div> : <MapInspector model={model} selected={selected} entry={entry} sticker={displayedSticker} setSticker={setSticker} showSticker={showSticker} issues={issues}
             editing={sceneProps.editing} offline={offline} itemForm={itemForm} setItemForm={setItemForm} onItemDirty={setItemDirty} discardItemForm={discardItemForm} saveItem={saveItem} move={move} onChange={change}
-            onSelect={(id) => select(id, true)} onClose={() => select(null)} onOpenBox={onOpenBox} onLabels={onLabels} fileToPhoto={fileToPhoto}
+            onSelect={(id) => select(id, true)} onClose={() => select(null)} onOpenBox={onOpenBox} onLabels={onLabels} fileToPhoto={fileToPhoto} aiEnabled={aiEnabled}
             onRequestEdit={beginEdit} onFloorChange={(id) => setFloorId(id)} />}
           <MapTree model={model} floor={activeFloor} selectedId={selection?.id} onSelect={(id) => select(id, true)} />
         </div>

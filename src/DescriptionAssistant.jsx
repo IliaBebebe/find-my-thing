@@ -21,8 +21,8 @@ export default function DescriptionAssistant({ photo, details, onApply, enabled,
         method: 'POST', signal: pending.signal,
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ photo }),
       })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || 'Не удалось создать описание.')
+      const data = await response.json().catch(() => null)
+      if (!response.ok || !data?.description) throw new Error(data?.error || 'Не удалось создать описание. Попробуйте позже.')
       if (!pending.signal.aborted) setDraft(data.description)
     } catch (failure) {
       if (!pending.signal.aborted) setError(failure.message === 'Failed to fetch' ? 'Нет связи с сервисом. Попробуйте позже.' : failure.message)
@@ -31,7 +31,7 @@ export default function DescriptionAssistant({ photo, details, onApply, enabled,
 
   return <div className="description-assistant">
     <button className="ai-button" type="button" onClick={generate} disabled={!photo || !enabled || offline || busy || locked}>
-      <Sparkles size={18} /> {busy ? 'Составляем описание…' : 'Описать по фото'}
+      <Sparkles size={18} aria-hidden="true" /> {busy ? 'Составляем описание…' : 'Описать по фото'}
     </button>
     <p className="muted ai-hint">{offline ? 'Для описания нужен интернет.' : !enabled ? 'ИИ ещё не подключён на сервере.' : 'Фото будет отправлено ИИ. Получится только описание, которое можно изменить.'}</p>
     {busy && <div className="text-skeleton" role="status" aria-label="Создаётся описание"><span /><span /><span /></div>}
